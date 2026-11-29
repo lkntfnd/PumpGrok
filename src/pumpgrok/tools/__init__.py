@@ -81,6 +81,8 @@ from pumpgrok.tools.risk.check_limits import build_check_limits_tool
 from pumpgrok.tools.risk.drawdown import build_drawdown_tool
 from pumpgrok.tools.risk.halt_status import build_halt_status_tool
 from pumpgrok.tools.risk.kill_switch import ClosePosition, build_kill_switch_tool, flatten_hook_for
+from pumpgrok.tools.safety.forensics.checks import ForensicsProvider
+from pumpgrok.tools.safety.forensics.helius import build_forensics_runner
 from pumpgrok.tools.safety.score_report import build_score_report_tool
 
 if TYPE_CHECKING:
@@ -197,9 +199,10 @@ def _register_trading(
     thresholds: SafetyThresholds,
     store: LedgerStore,
     clock: Clock,
+    forensics: ForensicsProvider | None = None,
 ) -> None:
     """Scoring, quote/simulate/place/cancel and position tools (real adapter)."""
-    reg.register(build_score_report_tool(rpc, thresholds))
+    reg.register(build_score_report_tool(rpc, thresholds, forensics))
     reg.register(build_quote_tool(adapter, clock))
     reg.register(build_simulate_tool(adapter, clock))
     reg.register(build_place_tool(adapter, lambda: budget, clock))
@@ -441,6 +444,17 @@ def build_operator_registry(
         thresholds=settings.safety.thresholds,
         store=store,
         clock=active_clock,
+        # Forensics reads the live chain, so replay never uses it (determinism)
+        forensics=None
+        if replay is not None
+        else build_forensics_runner(
+            settings.forensics,
+            fallback_endpoints=settings.rpc.endpoints,
+            fallback_key=settings.rpc.api_key,
+            client=client,
+            clock=active_clock,
+            rng=make_rng(active_seed),
+        ),
     )
     _register_ledger_and_risk(
         reg,

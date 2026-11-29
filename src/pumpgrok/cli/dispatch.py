@@ -17,6 +17,7 @@ from pumpgrok.cli.codes import (
 )
 from pumpgrok.cli.errors import UsageError, _not_implemented, _say
 from pumpgrok.cli.events import events_verb
+from pumpgrok.cli.forensics_verbs import dashboard_verb, forensics_verb
 from pumpgrok.cli.ledger import _ledger_verb
 from pumpgrok.cli.onboarding import onboarding_verb
 from pumpgrok.cli.parsing import build_parser
@@ -106,6 +107,8 @@ _VERB_HANDLERS: dict[str, Callable[[argparse.Namespace, Settings], int]] = {
     "onboarding": onboarding_verb,
     "promotion": _promotion_verb,
     "ledger": _ledger_handler,
+    "dashboard": dashboard_verb,
+    "forensics": forensics_verb,
 }
 
 
