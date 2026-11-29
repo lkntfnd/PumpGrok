@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, replace
 
-from pumpgrok.tools.onchain.pump_events import TradeEvent
+from pumpgrok.tools.onchain.pump_events import CreateEvent, TradeEvent
 from pumpgrok.tools.safety.forensics.extract import build_launches
 from pumpgrok.tools.safety.forensics.model import (
     PUMP_SUPPLY_UNITS,
@@ -19,9 +19,12 @@ from pumpgrok.tools.safety.forensics.source import HistorySource
 
 @dataclass(frozen=True, slots=True)
 class ScanLimits:
-    """Read budget per report. Defaults fit a free 10 req/s plan in well under a minute."""
+    """Read budget per report, sized for a free ~10 req/s plan inside the 30 s runner budget.
 
-    creator_signatures: int = 1000
+    A creator past ``creator_signatures`` reads as BLIND rather than half-scanned.
+    """
+
+    creator_signatures: int = 300
     prior_launches: int = 15
     funding_hops: int = 2
     curve_signatures: int = 3000
@@ -56,10 +59,24 @@ async def _early_buyers(
     if not views:
         return (), [*notes, "no curve transactions read"]
 
-    first_slot = views[0].slot
+    # Anchor on the mint's own create tx; without it the window is not the launch
+    create_slot = next(
+        (
+            v.slot
+            for v in views
+            if not v.failed and any(isinstance(e, CreateEvent) and e.mint == mint for e in v.events)
+        ),
+        None,
+    )
+    if create_slot is None:
+        return (), [
+            *notes,
+            "launch transaction outside the scanned curve window; bundle check skipped",
+        ]
+    first_slot = create_slot
     offsets: dict[str, int] = {}
     for view in views:
-        if view.failed or view.slot - first_slot > limits.early_slots:
+        if view.failed or not 0 <= view.slot - first_slot <= limits.early_slots:
             continue
         for ev in view.events:
             if isinstance(ev, TradeEvent) and ev.is_buy and ev.mint == mint and ev.user != creator:

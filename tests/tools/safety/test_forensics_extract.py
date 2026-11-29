@@ -177,3 +177,19 @@ def test_first_funder_unknown_when_no_incoming() -> None:
     assert view is not None
     hop = first_funder(DEV, [view], complete=False)
     assert hop.funder is None and hop.funded_at is None and not hop.complete
+
+
+def test_dust_transfers_are_not_funding() -> None:
+    # Spam wallets dust fresh addresses; a dust sender must never read as the funder
+    views = [
+        view_transaction("a", tx(slot=1, ts=T0, transfers=[(key(66), DEV, 1_000)])),
+        view_transaction("b", tx(slot=2, ts=T0 + 5, transfers=[(FUNDER, DEV, 2_000_000_000)])),
+    ]
+    hop = first_funder(DEV, [v for v in views if v], complete=True)
+    assert hop.funder == FUNDER
+
+
+def test_dust_threshold_is_configurable() -> None:
+    view = view_transaction("a", tx(slot=1, ts=T0, transfers=[(key(66), DEV, 1_000)]))
+    assert view is not None
+    assert first_funder(DEV, [view], complete=True, min_lamports=1).funder == key(66)

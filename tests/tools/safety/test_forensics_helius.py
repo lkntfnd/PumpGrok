@@ -108,7 +108,7 @@ async def test_paid_funding_403_falls_back_to_rpc_scan() -> None:
         if body["method"] == "getSignaturesForAddress":
             result: object = [{"signature": "s1", "slot": 1, "blockTime": T0}]
         else:
-            result = tx(slot=1, ts=T0, transfers=[(FUNDER, WALLET, 9)])
+            result = tx(slot=1, ts=T0, transfers=[(FUNDER, WALLET, 10**9)])
         return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": result})
 
     src = HeliusPaidSource(

@@ -61,12 +61,29 @@ class ForensicsThresholds:
 # # Linking
 
 
-def _anchors(ev: DevEvidence) -> set[str]:
+# Funder types that fund many unrelated wallets: never a link on their own
+NON_LINKING = frozenset({"exchange", "busy"})
+
+
+def _chain_addresses(ev: DevEvidence) -> set[str]:
+    """Creator and every wallet in its funding chain: the RUGGER_LINK scope."""
     found = {ev.creator}
     for hop in ev.funding_chain:
         found.add(hop.wallet)
         if hop.funder:
             found.add(hop.funder)
+    return found
+
+
+def _link_anchors(ev: DevEvidence) -> set[str]:
+    """Creator plus its direct funder, unless that funder is busy or an exchange.
+
+    The funder's funder is left out: it is often an exchange and only feeds RUGGER_LINK.
+    """
+    found = {ev.creator}
+    direct = ev.funding_chain[0] if ev.funding_chain else None
+    if direct and direct.funder and direct.funder_type not in NON_LINKING:
+        found.add(direct.funder)
     return found
 
 
@@ -79,15 +96,17 @@ def _linked_buyers(ev: DevEvidence, t: ForensicsThresholds) -> tuple[str, ...]:
 
     Busy addresses such as exchange hot wallets fund many unrelated wallets, so a shared
     or chain funder only links when funding landed inside ``bundle_fund_window_s`` of
-    launch, and a funder typed ``exchange`` never links on its own.
+    launch, and a funder typed ``exchange`` or ``busy`` never links on its own.
     """
-    anchors = _anchors(ev)
+    anchors = _link_anchors(ev)
     launch_ts = ev.current.created_at if ev.current else ev.now
     buyers = [b for b in ev.early_buyers if b.wallet != ev.creator]
     fresh = [
         b
         for b in buyers
-        if b.funder and b.funder_type != "exchange" and _fresh(b, launch_ts, t.bundle_fund_window_s)
+        if b.funder
+        and b.funder_type not in NON_LINKING
+        and _fresh(b, launch_ts, t.bundle_fund_window_s)
     ]
     shared = Counter(b.funder for b in fresh)
     linked = {b.wallet for b in buyers if b.wallet in anchors or b.funder == ev.creator}
@@ -137,7 +156,7 @@ def _kills(
                 )
             )
 
-    chain = _anchors(ev) | {
+    chain = _chain_addresses(ev) | {
         b.funder for b in ev.early_buyers if b.wallet in set(linked) and b.funder
     }
     hits = sorted(flagged & (chain | set(linked)))

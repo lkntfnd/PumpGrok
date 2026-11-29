@@ -58,8 +58,11 @@ Hard kills (codes appear in the row reason):
 - `DEV_SELLING_NOW`: the dev already sold >= 50% of the current stake
 
 Early buyers link to the dev when the dev funded them, or when a shared funder or the
-dev's own funding chain funded them within 24h of launch. Exchange-typed funders (paid
-plan only) never link. The free plan cannot type exchanges, so the funder is reported as
+dev's direct funder funded them within 24h of launch. Funders typed `exchange` (paid plan)
+or `busy` (300+ transactions, a hot wallet or service) never link, transfers under 0.01 SOL
+never count as funding (dust and address poisoning), and the funder's funder only feeds
+`RUGGER_LINK`. The bundle check runs only when the scanned curve window holds the mint's
+create transaction; otherwise the row is blind. The free plan cannot type exchanges, so the funder is reported as
 an address, never guessed. Creators that dump are written to `forensics.flagged_path`;
 funders are never auto-flagged. These rules lower the odds of a rug; they cannot rule
 one out, because a careful creator rotates to a fresh wallet.

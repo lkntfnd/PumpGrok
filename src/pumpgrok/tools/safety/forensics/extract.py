@@ -20,6 +20,8 @@ PUMP_PROGRAM_ID = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
 _DATA_PREFIX = "Program data: "
 _INVOKE = re.compile(r"Program (\S+) invoke \[\d+\]")
 _RESULT = re.compile(r"Program (\S+) (?:success|failed.*)")
+# 0.01 SOL: dust and address-poisoning sends sit far below any real funding
+DUST_LAMPORTS = 10_000_000
 _SOL_MOVES = {
     "transfer": "destination",
     "transferWithSeed": "destination",
@@ -159,13 +161,17 @@ def build_launches(
 
 
 def first_funder(
-    wallet: str, views_oldest_first: Iterable[TxView], *, complete: bool
+    wallet: str,
+    views_oldest_first: Iterable[TxView],
+    *,
+    complete: bool,
+    min_lamports: int = DUST_LAMPORTS,
 ) -> FundingHop:
-    """First successful incoming SOL transfer from another address."""
+    """First successful incoming SOL transfer of at least ``min_lamports`` from another address."""
     for view in views_oldest_first:
         if view.failed:
             continue
         for t in view.transfers:
-            if t.destination == wallet and t.source != wallet and t.lamports > 0:
+            if t.destination == wallet and t.source != wallet and t.lamports >= min_lamports:
                 return FundingHop(wallet, t.source, view.block_time, complete, lamports=t.lamports)
     return FundingHop(wallet, None, None, complete)

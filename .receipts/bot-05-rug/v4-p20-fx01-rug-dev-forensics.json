@@ -4,7 +4,7 @@
   "branch": "bot-05-rug/dev-forensics",
   "phase": "v5-forensics",
   "plan": "PR 1 of 3 (rug -> journal -> risk). Dev-wallet forensics inside tools/safety; score_report accepts an optional provider. Composition wiring, settings and CLI land in later seat PRs.",
-  "purpose": "Seat receipt for the bot-05-rug forensics change. Records the code commit above base d86c371 and the verification commands run at the branch head before this receipt commit. The executor does not write approved_by.",
+  "purpose": "Seat receipt for the bot-05-rug forensics change. Records the code commits above base d86c371 and the verification commands run at the branch head before this receipt update. The executor does not write approved_by.",
   "status": "awaiting owner review. approved_by is intentionally absent; the executor never writes it.",
   "commits": [
     {
@@ -13,6 +13,15 @@
       "files": [
         "src/pumpgrok/tools/safety/forensics/",
         "src/pumpgrok/tools/safety/score_report.py",
+        "tests/tools/safety/",
+        "skills/safety-scoring/SKILL.md"
+      ]
+    },
+    {
+      "sha": "79e203c",
+      "task": "Harden forensics linking and RPC budget (review fixes)",
+      "files": [
+        "src/pumpgrok/tools/safety/forensics/",
         "tests/tools/safety/",
         "skills/safety-scoring/SKILL.md"
       ]
@@ -27,37 +36,37 @@
     {
       "cmd": "uv run pytest tests/tools/safety",
       "exit_code": 0,
-      "output_tail": "........................................................................ [ 72%] / ............................                                             [100%] / 100 passed in 0.65s"
+      "output_tail": "........................................................................ [ 63%] / .........................................                                [100%] / 113 passed in 0.58s"
     },
     {
       "cmd": "uv run pytest tests/safety tests/tools",
       "exit_code": 0,
-      "output_tail": "........................................................................ [ 98%] / ............                                                             [100%] / 804 passed in 45.17s"
+      "output_tail": "........................................................................ [ 96%] / .........................                                                [100%] / 817 passed in 44.43s"
     },
     {
       "cmd": "make lint",
       "exit_code": 0,
-      "output_tail": "uv run ruff check services/desk-signer/src / All checks passed! / Checked 67 packages in 0.80ms"
+      "output_tail": "uv run ruff check services/desk-signer/src / All checks passed! / Checked 67 packages in 0.56ms"
     },
     {
       "cmd": "make typecheck",
       "exit_code": 0,
-      "output_tail": "uv run mypy services/desk-signer/src / Success: no issues found in 8 source files / Checked 67 packages in 0.58ms"
+      "output_tail": "uv run mypy services/desk-signer/src / Success: no issues found in 8 source files / Checked 67 packages in 0.52ms"
     },
     {
       "cmd": "python3 ci/gates/check_ownership.py --validate-manifest",
       "exit_code": 0,
-      "output_tail": "G-1 manifest OK \u2014 10 bots, 194 rules; 1881 tracked path(s), each with one declared owner"
+      "output_tail": "G-1 manifest OK \u2014 10 bots, 194 rules; 1882 tracked path(s), each with one declared owner"
     },
     {
       "cmd": "python3 -P ci/gates/check_ownership.py --bot bot-05-rug --base origin/main",
       "exit_code": 0,
-      "output_tail": "G-1 PASS \u2014 bot-05-rug: 22 file(s) within owned paths"
+      "output_tail": "G-1 PASS \u2014 bot-05-rug: 23 file(s) within owned paths"
     },
     {
       "cmd": "python3 -P ci/gates/check_secrets.py --base origin/main",
       "exit_code": 0,
-      "output_tail": "G-3 PASS \u2014 22 file(s) scanned, no secrets detected"
+      "output_tail": "G-3 PASS \u2014 23 file(s) scanned, no secrets detected"
     },
     {
       "cmd": "uv run pumpgrok run --mode live --once",
@@ -76,11 +85,15 @@
       "evidence_command_index": 0
     },
     {
-      "claim": "The forensics, safety-tool and score_report tests pass at the head (100 passed), including rules, extraction, RPC source, Helius funded-by, runner, analytics and score_report integration.",
+      "claim": "The forensics, safety-tool and score_report tests pass at the head (113 passed), including rules, extraction, RPC source, Helius funded-by, runner, analytics and score_report integration.",
       "evidence_command_index": 1
     },
     {
-      "claim": "The safety invariant suite and the tools suite pass with the change (804 passed), so score_report without a provider keeps its prior behaviour.",
+      "claim": "Review fixes are covered by tests: a dust sender never becomes a funder, busy and exchange funders never link buyers, the grand-funder only feeds RUGGER_LINK, a capped curve history skips the early-buyer check, failed reads are not cached and caches are bounded.",
+      "evidence_command_index": 1
+    },
+    {
+      "claim": "The safety invariant suite and the tools suite pass with the change (817 passed), so score_report without a provider keeps its prior behaviour.",
       "evidence_command_index": 2
     },
     {
@@ -96,11 +109,11 @@
       "evidence_command_index": 5
     },
     {
-      "claim": "Each changed path resolves to bot-05-rug (G-1 pass, 22 files).",
+      "claim": "Each changed path resolves to bot-05-rug (G-1 pass, 23 files).",
       "evidence_command_index": 6
     },
     {
-      "claim": "The secrets gate finds no committed secret in the 22 changed files.",
+      "claim": "The secrets gate finds no committed secret in the 23 changed files.",
       "evidence_command_index": 7
     },
     {
@@ -116,7 +129,8 @@
   "deviations": [
     "This change was first written as one cross-seat branch; G-1 flagged foreign paths, so it was split into three seat PRs. This PR carries only bot-05-rug paths.",
     "helius.py depends on a structural ForensicsOptions protocol (tools/safety/forensics/options.py) instead of importing the config section, so this seat never imports pumpgrok.config.",
-    "score_report gains an optional forensics parameter; with None (the only value any composition passes until the risk PR lands) the report is unchanged."
+    "score_report gains an optional forensics parameter; with None (the only value any composition passes until the risk PR lands) the report is unchanged.",
+    "A self-review after the first push found false-link risks (dust funders, busy funders, grand-funder links, capped curve windows) and an uncached-failure bug; commit 79e203c fixes them, tightening linking so fewer, not more, tokens are killed."
   ],
   "unverified": [
     "No live RPC or Helius call was made; every test uses httpx MockTransport.",
