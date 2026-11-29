@@ -51,7 +51,9 @@ def test_settings_refuse_key_bearing_url_without_echoing_it() -> None:
 
 
 def test_settings_load_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PUMPGROK_FORENSICS__HELIUS_API_KEY", KEY)
+    # Test placeholder key, not a credential
+    env_name = "PUMPGROK_FORENSICS__HELIUS_API_KEY"  # pragma: allowlist secret
+    monkeypatch.setenv(env_name, KEY)  # pragma: allowlist secret
     monkeypatch.setenv("PUMPGROK_FORENSICS__HELIUS_PLAN", "paid")
     s = Settings()
     assert s.forensics.helius_api_key.get_secret_value() == KEY
