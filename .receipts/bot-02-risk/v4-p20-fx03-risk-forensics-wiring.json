@@ -4,7 +4,7 @@
   "branch": "bot-02-risk/forensics-wiring",
   "phase": "v5-forensics",
   "plan": "PR 3 of 3 (rug -> journal -> risk), stacked on bot-09-journal/desk-dashboard. Settings section, registry composition and CLI verbs for dev forensics.",
-  "purpose": "Seat receipt for the bot-02-risk wiring change. Records the code commit above the journal branch and the verification commands run at the branch head before this receipt commit. The executor does not write approved_by.",
+  "purpose": "Seat receipt for the bot-02-risk wiring change. Records the code commits above the journal branch and the verification commands run at the branch head before this receipt update. The executor does not write approved_by.",
   "status": "awaiting owner review. approved_by is intentionally absent; the executor never writes it.",
   "commits": [
     {
@@ -23,6 +23,14 @@
         "tests/tools/test_review_registry_config.py",
         "tests/cli/test_dashboard_forensics_verbs.py"
       ]
+    },
+    {
+      "sha": "869f782",
+      "task": "Forensics flag and status verbs",
+      "files": [
+        "src/pumpgrok/cli/forensics_verbs.py",
+        "tests/cli/test_dashboard_forensics_verbs.py"
+      ]
     }
   ],
   "commands": [
@@ -34,27 +42,27 @@
     {
       "cmd": "uv run pytest tests/config tests/cli tests/tools tests/reporting tests/test_tools_cli.py",
       "exit_code": 0,
-      "output_tail": "........................................................................ [ 91%] / ...................................................................      [100%] / 787 passed in 92.78s (0:01:32)"
+      "output_tail": "........................................................................ [ 97%] / .................                                                        [100%] / 809 passed in 95.30s (0:01:35)"
     },
     {
       "cmd": "make lint",
       "exit_code": 0,
-      "output_tail": "uv run ruff check services/desk-signer/src / All checks passed! / Checked 67 packages in 0.89ms"
+      "output_tail": "uv run ruff check services/desk-signer/src / All checks passed! / Checked 67 packages in 0.85ms"
     },
     {
       "cmd": "make typecheck",
       "exit_code": 0,
-      "output_tail": "uv run mypy services/desk-signer/src / Success: no issues found in 8 source files / Checked 67 packages in 0.57ms"
+      "output_tail": "uv run mypy services/desk-signer/src / Success: no issues found in 8 source files / Checked 67 packages in 0.89ms"
     },
     {
       "cmd": "python3 -P ci/gates/check_ownership.py --bot bot-02-risk --base fork/bot-09-journal/desk-dashboard",
       "exit_code": 0,
-      "output_tail": "G-1 PASS \u2014 bot-02-risk: 11 file(s) within owned paths"
+      "output_tail": "G-1 PASS \u2014 bot-02-risk: 12 file(s) within owned paths"
     },
     {
       "cmd": "python3 -P ci/gates/check_secrets.py --base fork/bot-09-journal/desk-dashboard",
       "exit_code": 0,
-      "output_tail": "G-3 PASS \u2014 11 file(s) scanned, no secrets detected"
+      "output_tail": "G-3 PASS \u2014 28 file(s) scanned, no secrets detected"
     },
     {
       "cmd": "uv run pumpgrok run --mode live --once",
@@ -73,7 +81,7 @@
       "evidence_command_index": 0
     },
     {
-      "claim": "The config, CLI, tools, reporting and CLI-sweep tests pass (787 passed), including the settings surface pin, settings-to-protocol conformance, key-bearing URL refusal, registry threshold forwarding and the new verbs.",
+      "claim": "The config, CLI, tools, reporting and CLI-sweep tests pass (809 passed), including the settings surface pin, settings-to-protocol conformance, key-bearing URL refusal, registry threshold forwarding and the dashboard, label, flag and status verbs (flag rejects non-public-key input; status never prints the key).",
       "evidence_command_index": 1
     },
     {
@@ -89,7 +97,7 @@
       "evidence_command_index": 4
     },
     {
-      "claim": "The secrets gate finds no committed secret in the 11 changed files.",
+      "claim": "The secrets gate finds no committed secret in the 28 scanned files.",
       "evidence_command_index": 5
     },
     {
@@ -105,7 +113,8 @@
   "deviations": [
     "Split from one cross-seat branch after G-1 flagged foreign paths.",
     "forensics.enabled defaults to false, following the v4 convention that new sections ship off.",
-    "The settings-surface characterization pin gains one trailing field, forensics; earlier fields and their order are unchanged."
+    "The settings-surface characterization pin gains one trailing field, forensics; earlier fields and their order are unchanged.",
+    "The journal branch was merged into this branch (merge commit, no rebase) to pick up the rug review fixes and the journal flag and status jobs."
   ],
   "unverified": [
     "No live RPC or Helius call was made; the registry builds the runner only when forensics.enabled is true, and tests use MockTransport.",
