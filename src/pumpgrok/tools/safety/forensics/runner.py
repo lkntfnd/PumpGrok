@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Awaitable, Callable
 
 from pumpgrok.core.errors import DataStale
 from pumpgrok.replay.clock import Clock
 from pumpgrok.tools.onchain.rpc import RpcError
+from pumpgrok.tools.safety.forensics.analytics import Snapshot, SnapshotLog
 from pumpgrok.tools.safety.forensics.analyzer import ScanLimits, gather_evidence
 from pumpgrok.tools.safety.forensics.book import FlaggedBook
 from pumpgrok.tools.safety.forensics.model import DevEvidence, DevForensicsReport
@@ -26,6 +28,7 @@ class ForensicsRunner:
         source: HistorySource,
         clock: Clock,
         book: FlaggedBook | None = None,
+        snapshots: SnapshotLog | None = None,
         thresholds: ForensicsThresholds | None = None,
         limits: ScanLimits | None = None,
         timeout_s: float = 30.0,
@@ -34,6 +37,7 @@ class ForensicsRunner:
         self._source = source
         self._clock = clock
         self._book = book
+        self._snapshots = snapshots
         self._thresholds = thresholds or ForensicsThresholds()
         self._limits = limits or ScanLimits(dump_window_s=self._thresholds.dump_window_s)
         self._timeout_s = timeout_s
@@ -49,6 +53,10 @@ class ForensicsRunner:
         except (TimeoutError, DataStale, RpcError, ValueError):
             return None
         report = evaluate(ev, flagged=flagged, thresholds=self._thresholds)
+        if self._snapshots:
+            # Analytics are best effort: a full disk never changes a safety verdict
+            with contextlib.suppress(OSError):
+                self._snapshots.append(Snapshot.of(ev, report))
         if self._book:
             for finding in report.findings:
                 if finding.code in FLAG_CODES:

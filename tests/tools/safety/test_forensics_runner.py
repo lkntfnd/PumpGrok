@@ -11,6 +11,7 @@ import pytest
 
 from pumpgrok.core.errors import DataStale
 from pumpgrok.replay.clock import FixtureClock
+from pumpgrok.tools.safety.forensics.analytics import SnapshotLog
 from pumpgrok.tools.safety.forensics.book import FlaggedBook
 from pumpgrok.tools.safety.forensics.model import (
     PUMP_SUPPLY_UNITS,
@@ -157,3 +158,38 @@ async def test_runner_uses_clock_for_now(tmp_path: Path) -> None:
 
     await _runner(tmp_path, spy).run(MINT, DEV)
     assert seen["now"] == T0
+
+
+# # Snapshots
+
+
+async def test_runner_records_decision_snapshot(tmp_path: Path) -> None:
+    log = SnapshotLog(tmp_path / "snaps.jsonl")
+    runner = ForensicsRunner(
+        source=object(),  # type: ignore[arg-type]
+        clock=FixtureClock(start=T0),
+        book=FlaggedBook(tmp_path / "flagged.json"),
+        snapshots=log,
+        gather=_Gather(_evidence(dumped=True)),
+    )
+    await runner.run(MINT, DEV)
+    (snap,) = log.read()
+    assert (snap.mint, snap.creator, snap.verdict, snap.codes) == (
+        MINT,
+        DEV,
+        "KILL",
+        ("PRIOR_DUMP",),
+    )
+
+
+async def test_snapshot_write_failure_never_breaks_the_verdict(tmp_path: Path) -> None:
+    blocker = tmp_path / "not-a-dir"
+    blocker.write_text("x")
+    runner = ForensicsRunner(
+        source=object(),  # type: ignore[arg-type]
+        clock=FixtureClock(start=T0),
+        snapshots=SnapshotLog(blocker / "snaps.jsonl"),
+        gather=_Gather(_evidence(dumped=True)),
+    )
+    report = await runner.run(MINT, DEV)
+    assert report is not None and report.verdict == "KILL"

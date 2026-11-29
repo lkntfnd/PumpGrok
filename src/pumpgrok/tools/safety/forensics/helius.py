@@ -17,6 +17,7 @@ from pydantic import SecretStr
 from pumpgrok.config.sections.forensics import ForensicsSettings
 from pumpgrok.replay.clock import Clock
 from pumpgrok.tools.onchain.rpc import RpcClient
+from pumpgrok.tools.safety.forensics.analytics import SnapshotLog
 from pumpgrok.tools.safety.forensics.book import FlaggedBook
 from pumpgrok.tools.safety.forensics.model import FundingHop
 from pumpgrok.tools.safety.forensics.rules import ForensicsThresholds
@@ -124,6 +125,7 @@ def build_forensics_runner(
         source=build_source(settings, rpc, client),
         clock=clock,
         book=FlaggedBook(Path(settings.flagged_path)),
+        snapshots=SnapshotLog(Path(settings.snapshot_path)),
         thresholds=thresholds,
         timeout_s=settings.timeout_s,
     )

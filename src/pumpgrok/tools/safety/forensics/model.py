@@ -78,6 +78,7 @@ class DevEvidence:
     dev_held_units: int
     supply_units: int = PUMP_SUPPLY_UNITS
     notes: tuple[str, ...] = field(default=())
+    current_curve: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

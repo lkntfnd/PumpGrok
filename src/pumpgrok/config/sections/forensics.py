@@ -26,6 +26,9 @@ class ForensicsSettings(BaseModel):
     helius_rpc_url: str = "https://mainnet.helius-rpc.com"
     helius_api_url: str = "https://api.helius.xyz"
     flagged_path: str = "var/forensics/flagged.json"
+    snapshot_path: str = "var/forensics/snapshots.jsonl"
+    outcome_path: str = "var/forensics/outcomes.jsonl"
+    outcome_horizon_s: int = Field(default=86_400, ge=3_600, le=30 * 86_400)
     pass_score: Decimal = Field(default=Decimal(60), ge=0, le=100)
     bundle_share: Decimal = Field(default=Decimal("0.15"), gt=0, le=1)
     timeout_s: float = Field(default=30.0, gt=0, le=40)

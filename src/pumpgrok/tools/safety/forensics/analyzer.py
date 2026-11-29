@@ -137,4 +137,5 @@ async def gather_evidence(
         dev_held_units=held or 0,
         supply_units=current.supply_units if current else PUMP_SUPPLY_UNITS,
         notes=tuple(notes),
+        current_curve=current_trace.bonding_curve if current_trace else None,
     )
