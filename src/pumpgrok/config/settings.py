@@ -62,6 +62,7 @@ from pumpgrok.config.sections.engine import (
     ScoringSettings,
     ScoringWeights,
 )
+from pumpgrok.config.sections.forensics import ForensicsSettings
 from pumpgrok.config.sections.ops import HealthSettings, NotifySettings, OpsSettings
 from pumpgrok.config.sections.v4 import (
     BacktestV2Settings,
@@ -284,6 +285,7 @@ class Settings(BaseSettings):
     promotion: PromotionSettings = Field(default_factory=PromotionSettings)
     signer: SignerSettings = Field(default_factory=SignerSettings)
     paper_fees: PaperFeesSettings = Field(default_factory=PaperFeesSettings)
+    forensics: ForensicsSettings = Field(default_factory=ForensicsSettings)
 
     @property
     def effective_mode(self) -> Mode:
