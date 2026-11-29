@@ -37,6 +37,33 @@ any check blind -> marked blind, routed to RISK; never treated as pass
 4. S4 - Attach the verdict: store the full report with the ticket so RISK, WHALE, and the journal all read the same reasons. Summaries without reasons are not verdicts.
 5. S5 - Tune by evidence: threshold changes require replay evidence across the fixture sets showing fewer misses without new false safety. Tune the table, never the individual ticket.
 
+## Dev forensics (SAFE-8 and bundler_cluster)
+
+With `forensics.enabled`, the `deployer_history` and `bundler_cluster` rows come from a
+creator-wallet scan instead of a signature count. Read them as follows:
+
+| Row status | Forensics verdict | Meaning |
+|---|---|---|
+| fail | KILL | a hard kill fired; the whole report is KILL, not appealable |
+| warn | LOW_TRUST | no hard kill, trust score below `forensics.pass_score` |
+| pass | PASS | no hard kill, trust score at or above the pass line |
+| blind | BLIND / unavailable | history capped, timeout or read error; route to RISK |
+
+Hard kills (codes appear in the row reason):
+
+- `PRIOR_DUMP`: on an earlier launch the dev sold >= 80% of a >= 2% stake within 30 minutes
+- `SERIAL_LAUNCHER`: >= 3 launches in 30 days and >= 66% of them never graduated
+- `RUGGER_LINK`: the dev, its funder or the funder's funder is in the flagged book
+- `BUNDLED_LAUNCH`: dev plus linked early buyers hold >= 15% of supply
+- `DEV_SELLING_NOW`: the dev already sold >= 50% of the current stake
+
+Early buyers link to the dev when the dev funded them, or when a shared funder or the
+dev's own funding chain funded them within 24h of launch. Exchange-typed funders (paid
+plan only) never link. The free plan cannot type exchanges, so the funder is reported as
+an address, never guessed. Creators that dump are written to `forensics.flagged_path`;
+funders are never auto-flagged. These rules lower the odds of a rug; they cannot rule
+one out, because a careful creator rotates to a fresh wallet.
+
 ## Failure modes
 
 | Symptom | Cause | Action |
@@ -45,6 +72,7 @@ any check blind -> marked blind, routed to RISK; never treated as pass
 | Threshold edited per ticket | Pressure to clear a favorite | Revert; thresholds change only by reviewed config |
 | Missing reasons | Truncated or summarized report | Re-run the full report; reasons are the verdict |
 | Stale data scored as fresh | Degraded RPC behind the checks | Mark the affected checks blind with the data age |
+| SAFE-8 blind on a busy creator | Creator history exceeds the scan cap | Treat as blind; a paid plan or a manual review can close it |
 
 ## References
 

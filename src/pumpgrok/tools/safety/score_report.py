@@ -54,6 +54,13 @@ from pumpgrok.tools.safety.checks.readers import (
     check_token2022_extensions,
     check_top10_concentration,
 )
+from pumpgrok.tools.safety.forensics.checks import (
+    FORENSICS_SOURCE,
+    ForensicsProvider,
+    bundle_row,
+    deployer_row,
+)
+from pumpgrok.tools.safety.forensics.model import DevForensicsReport
 from pumpgrok.tools.safety.provider import paid_rpc_provider_recorded
 
 _WARN_PENALTY = Decimal(10)
@@ -202,9 +209,13 @@ async def _fetch(call: Awaitable[dict[str, Any]]) -> dict[str, Any] | None:
         return None
 
 
-async def _read_all(inp: ScoreReportIn, rpc: RpcClient, runnable: list[CheckId]) -> _Readings:
+async def _read_all(
+    inp: ScoreReportIn, rpc: RpcClient, runnable: list[CheckId], *, skip_dep: bool = False
+) -> _Readings:
     """Run only the readers the runnable checks need, in the fixed reader order."""
     needed: set[str] = set(runnable)
+    if skip_dep:
+        needed.discard("deployer_history")
     auth = (
         await _fetch(run_authorities(AuthoritiesIn(mint=inp.mint), rpc))
         if {"mint_authority", "freeze_authority"} & needed
@@ -384,6 +395,34 @@ def _advisory_rows(wanted: set[str], evidence: list[Evidence], clock: Clock) -> 
     return rows
 
 
+def _overlay_forensics(
+    rows: list[CheckResult],
+    evidence: list[Evidence],
+    report: DevForensicsReport | None,
+    clock: Clock,
+) -> list[CheckResult]:
+    """Swap SAFE-8 and the bundler advisory row for forensics-backed rows."""
+    bundle = bundle_row(report)
+    out: list[CheckResult] = []
+    for row in rows:
+        if row.id == "deployer_history":
+            swapped = deployer_row(report)
+        elif row.id == "bundler_cluster" and bundle is not None:
+            swapped = bundle
+            evidence[:] = [e for e in evidence if e.check != "bundler_cluster"]
+        else:
+            out.append(row)
+            continue
+        if swapped.status != "blind":
+            evidence.append(
+                Evidence(
+                    check=swapped.id, source=FORENSICS_SOURCE, slot=None, fetched_at=utcnow(clock)
+                )
+            )
+        out.append(swapped)
+    return out
+
+
 def _score(rows: list[CheckResult]) -> Decimal:
     score = Decimal(100)
     for row in rows:
@@ -409,8 +448,13 @@ async def run_score_report(
     rpc: RpcClient,
     *,
     thresholds: SafetyThresholds | None = None,
+    forensics: ForensicsProvider | None = None,
 ) -> dict[str, Any]:
-    """Compose the readers and return a validated ``ScoreReportOut`` payload."""
+    """Compose the readers and return a validated ``ScoreReportOut`` payload.
+
+    With ``forensics`` and a creator, SAFE-8 and bundler_cluster come from the dev-wallet
+    forensics pass, and any forensics hard kill forces KILL.
+    """
     active = resolve_thresholds(inp.thresholds, thresholds)
     wanted: set[str] = set(inp.checks) if inp.checks is not None else set(CHECK_IDS)
     unknown = sorted(wanted - set(CHECK_IDS))
@@ -419,14 +463,23 @@ async def run_score_report(
     runnable = [c for c in CHECK_IDS if c in wanted and c not in ADVISORY_IDS]
 
     evidence: list[Evidence] = []
-    readings = await _read_all(inp, rpc, runnable)
+    use_forensics = (
+        forensics is not None and inp.creator is not None and "deployer_history" in runnable
+    )
+    readings = await _read_all(inp, rpc, runnable, skip_dep=use_forensics)
     rows = _reader_rows(inp, runnable, readings, active, evidence, clock=rpc.clock)
     rows.extend(_advisory_rows(wanted, evidence, rpc.clock))
+    dev_report: DevForensicsReport | None = None
+    if use_forensics and forensics is not None and inp.creator is not None:
+        dev_report = await forensics.run(inp.mint, inp.creator)
+        rows = _overlay_forensics(rows, evidence, dev_report, rpc.clock)
+    forensics_kill = dev_report is not None and dev_report.verdict == "KILL"
 
     score = _score(rows)
     top = readings.top
     top5 = Decimal(str((top or {}).get("top5_share", "0")))
     hard_veto = bool(top is not None and top5 > Decimal(str(active.top5_share_veto)))
+    hard_veto = hard_veto or forensics_kill
     advisory_active = not paid_rpc_provider_recorded()
     # A required check left out of ``checks`` was never evaluated: it forces KILL like a
     # blind required check, and the holder advisory pair does not excuse it.
@@ -464,11 +517,15 @@ async def run_score_report(
     return ScoreReportOut.model_validate(out).model_dump()
 
 
-def build_score_report_tool(rpc: RpcClient, thresholds: SafetyThresholds | None = None) -> Tool:
-    """Bind ``safety.score_report`` to one injected RPC client and thresholds."""
+def build_score_report_tool(
+    rpc: RpcClient,
+    thresholds: SafetyThresholds | None = None,
+    forensics: ForensicsProvider | None = None,
+) -> Tool:
+    """Bind ``safety.score_report`` to one injected RPC client, thresholds and forensics."""
 
     @tool(SCORE_SPEC)
     async def _score_report(payload: ScoreReportIn) -> dict[str, Any]:
-        return await run_score_report(payload, rpc, thresholds=thresholds)
+        return await run_score_report(payload, rpc, thresholds=thresholds, forensics=forensics)
 
     return _score_report
