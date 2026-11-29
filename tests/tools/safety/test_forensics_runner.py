@@ -193,3 +193,42 @@ async def test_snapshot_write_failure_never_breaks_the_verdict(tmp_path: Path) -
     )
     report = await runner.run(MINT, DEV)
     assert report is not None and report.verdict == "KILL"
+
+
+# # Upgrades: short report cache
+
+
+async def test_runner_reuses_a_fresh_report_for_the_same_pair(tmp_path: Path) -> None:
+    clock = FixtureClock(start=T0)
+    calls = {"n": 0}
+
+    async def counting(*_a: object, **_k: object) -> DevEvidence:
+        calls["n"] += 1
+        return _evidence(dumped=False)
+
+    log = SnapshotLog(tmp_path / "s.jsonl")
+    runner = ForensicsRunner(
+        source=object(), clock=clock, snapshots=log, gather=counting, cache_ttl_s=120
+    )  # type: ignore[arg-type]
+    a = await runner.run(MINT, DEV)
+    b = await runner.run(MINT, DEV)
+    assert a == b and calls["n"] == 1
+    assert len(log.read()) == 1  # one decision, one snapshot
+    clock.advance_to(T0 + 121)
+    await runner.run(MINT, DEV)
+    assert calls["n"] == 2
+
+
+async def test_runner_never_caches_unavailable(tmp_path: Path) -> None:
+    calls = {"n": 0}
+
+    async def failing(*_a: object, **_k: object) -> DevEvidence:
+        calls["n"] += 1
+        raise DataStale("x")
+
+    runner = ForensicsRunner(
+        source=object(), clock=FixtureClock(start=T0), gather=failing, cache_ttl_s=120
+    )  # type: ignore[arg-type]
+    assert await runner.run(MINT, DEV) is None
+    assert await runner.run(MINT, DEV) is None
+    assert calls["n"] == 2

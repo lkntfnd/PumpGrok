@@ -7,8 +7,10 @@ read becomes BLIND evidence, never a silent pass.
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 from collections.abc import Sequence
-from typing import Protocol
+from dataclasses import replace
+from typing import Protocol, TypeVar
 
 from pumpgrok.core.errors import DataStale
 from pumpgrok.tools.onchain.curve_layout import CurveDecodeError, decode_curve_account_base64
@@ -17,6 +19,7 @@ from pumpgrok.tools.safety.forensics.extract import TxView, first_funder, view_t
 from pumpgrok.tools.safety.forensics.model import FundingHop
 
 _READ_ERRORS = (RpcError, DataStale)
+_V = TypeVar("_V")
 _TX_CONFIG = {
     "encoding": "jsonParsed",
     "maxSupportedTransactionVersion": 0,
@@ -32,8 +35,26 @@ class HistorySource(Protocol):
     async def token_balance(self, owner: str, mint: str) -> int | None: ...
 
 
+class LruCache(OrderedDict[str, _V]):
+    """Insertion-ordered cache that evicts the oldest entry past ``size``."""
+
+    def __init__(self, size: int) -> None:
+        super().__init__()
+        self._size = max(1, size)
+
+    def put(self, key: str, value: _V) -> None:
+        self[key] = value
+        self.move_to_end(key)
+        while len(self) > self._size:
+            self.popitem(last=False)
+
+
 class StandardRpcSource:
-    """``getSignaturesForAddress`` + ``getTransaction`` + account reads over one RpcClient."""
+    """``getSignaturesForAddress`` + ``getTransaction`` + account reads over one RpcClient.
+
+    Funding results are cached per wallet in a bounded LRU. A read that failed is never
+    cached, so one transient RPC error cannot pin a wallet as unknown for the process.
+    """
 
     def __init__(
         self,
@@ -41,20 +62,24 @@ class StandardRpcSource:
         *,
         page_size: int = 1000,
         funding_scan: int = 3000,
-        funding_take: int = 3,
+        funding_take: int = 5,
+        busy_signatures: int = 300,
         concurrency: int = 4,
+        cache_size: int = 5000,
     ) -> None:
         self._rpc = rpc
         self._page = max(1, min(page_size, 1000))
         self._funding_scan = funding_scan
         self._funding_take = funding_take
+        self._busy_signatures = max(2, min(busy_signatures, 1000))
         self._gate = asyncio.Semaphore(max(1, concurrency))
-        self._funding_cache: dict[str, FundingHop] = {}
+        self._funding_cache: LruCache[FundingHop] = LruCache(cache_size)
+        self._busy_cache: LruCache[bool] = LruCache(cache_size)
 
     # # History
 
-    async def signatures(self, address: str, *, max_items: int) -> tuple[list[str], bool]:
-        """Newest-first signatures; ``complete`` when the oldest one was reached."""
+    async def _scan(self, address: str, max_items: int) -> tuple[list[str], bool, bool]:
+        """Newest-first signatures, ``complete`` and ``failed`` (a read error, not a cap)."""
         found: list[str] = []
         before: str | None = None
         while len(found) < max_items:
@@ -64,7 +89,7 @@ class StandardRpcSource:
             try:
                 page = await self._rpc.call("getSignaturesForAddress", [address, cfg])
             except _READ_ERRORS:
-                return found, False
+                return found, False, True
             sigs = [
                 e["signature"]
                 for e in page or []
@@ -72,9 +97,14 @@ class StandardRpcSource:
             ]
             found.extend(sigs)
             if len(sigs) < self._page:
-                return found[:max_items], len(found) <= max_items
+                return found[:max_items], len(found) <= max_items, False
             before = sigs[-1]
-        return found[:max_items], False
+        return found[:max_items], False, False
+
+    async def signatures(self, address: str, *, max_items: int) -> tuple[list[str], bool]:
+        """Newest-first signatures; ``complete`` when the oldest one was reached."""
+        sigs, complete, _ = await self._scan(address, max_items)
+        return sigs, complete
 
     async def _view(self, signature: str) -> TxView | None:
         async with self._gate:
@@ -90,19 +120,35 @@ class StandardRpcSource:
 
     # # Funding
 
+    async def _is_busy(self, address: str) -> bool | None:
+        """True when ``address`` has at least ``busy_signatures`` transactions (a hot wallet)."""
+        if address in self._busy_cache:
+            return self._busy_cache[address]
+        cfg = {"limit": self._busy_signatures}
+        try:
+            page = await self._rpc.call("getSignaturesForAddress", [address, cfg])
+        except _READ_ERRORS:
+            return None
+        busy = isinstance(page, list) and len(page) >= self._busy_signatures
+        self._busy_cache.put(address, busy)
+        return busy
+
     async def funding(self, wallet: str) -> FundingHop:
         if wallet in self._funding_cache:
             return self._funding_cache[wallet]
-        sigs, complete = await self.signatures(wallet, max_items=self._funding_scan)
-        if not complete or not sigs:
+        sigs, complete, failed = await self._scan(wallet, self._funding_scan)
+        if failed or not complete or not sigs:
             hop = FundingHop(wallet, None, None, complete=False)
         else:
             oldest = list(reversed(sigs))[: self._funding_take]
-            views = sorted(
-                await self.views(oldest), key=lambda v: (v.slot, oldest.index(v.signature))
-            )
+            got = await self.views(oldest)
+            failed = len(got) < len(oldest)
+            views = sorted(got, key=lambda v: (v.slot, oldest.index(v.signature)))
             hop = first_funder(wallet, views, complete=True)
-        self._funding_cache[wallet] = hop
+        if hop.funder and hop.funder_type is None and await self._is_busy(hop.funder):
+            hop = replace(hop, funder_type="busy")
+        if not failed:
+            self._funding_cache.put(wallet, hop)
         return hop
 
     # # Accounts
