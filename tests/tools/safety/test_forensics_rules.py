@@ -274,3 +274,49 @@ def test_thresholds_are_configurable() -> None:
 def test_thresholds_reject_weights_not_summing_to_one() -> None:
     with pytest.raises(ValueError, match="weights"):
         ForensicsThresholds(weights={"wallet_age": Decimal("0.5")})
+
+
+# # Upgrades: linking anchors
+
+
+def test_grand_funder_does_not_link_buyers() -> None:
+    # The funder's funder is often an exchange; it only feeds RUGGER_LINK
+    buyer = EarlyBuyer(
+        wallet="b" * 44, slot_offset=0, funder=GRAND, held_units=PCT, funded_at=NOW - 60
+    )
+    report = evaluate(evidence(early_buyers=(buyer,)), flagged=frozenset())
+    assert report.linked_wallets == ()
+
+
+def test_busy_dev_funder_does_not_link_buyers() -> None:
+    chain = (
+        FundingHop(
+            wallet=DEV, funder=FUNDER, funded_at=NOW - 60 * DAY, complete=True, funder_type="busy"
+        ),
+    )
+    buyer = EarlyBuyer(
+        wallet="b" * 44, slot_offset=0, funder=FUNDER, held_units=PCT, funded_at=NOW - 60
+    )
+    report = evaluate(evidence(funding_chain=chain, early_buyers=(buyer,)), flagged=frozenset())
+    assert report.linked_wallets == ()
+
+
+def test_busy_shared_funder_never_links() -> None:
+    buyers = tuple(
+        EarlyBuyer(
+            wallet=f"b{i}" + str(i) * 42,
+            slot_offset=0,
+            funder="X" * 44,
+            held_units=8 * PCT,
+            funded_at=NOW - 60,
+            funder_type="busy",
+        )
+        for i in (1, 2)
+    )
+    report = evaluate(evidence(early_buyers=buyers), flagged=frozenset())
+    assert report.linked_wallets == ()
+
+
+def test_grand_funder_still_feeds_rugger_link() -> None:
+    report = evaluate(evidence(), flagged=frozenset({GRAND}))
+    assert "RUGGER_LINK" in codes(report)

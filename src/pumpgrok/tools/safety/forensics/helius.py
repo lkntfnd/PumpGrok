@@ -22,7 +22,7 @@ from pumpgrok.tools.safety.forensics.model import FundingHop
 from pumpgrok.tools.safety.forensics.options import ForensicsOptions
 from pumpgrok.tools.safety.forensics.rules import ForensicsThresholds
 from pumpgrok.tools.safety.forensics.runner import ForensicsRunner
-from pumpgrok.tools.safety.forensics.source import StandardRpcSource
+from pumpgrok.tools.safety.forensics.source import LruCache, StandardRpcSource
 
 
 def helius_rpc_endpoint(settings: ForensicsOptions) -> str | None:
@@ -50,7 +50,7 @@ class HeliusPaidSource(StandardRpcSource):
         self._api_url = api_url.rstrip("/")
         self._api_key = api_key
         self._timeout_s = timeout_s
-        self._paid_cache: dict[str, FundingHop] = {}
+        self._paid_cache: LruCache[FundingHop] = LruCache(5000)
 
     async def funding(self, wallet: str) -> FundingHop:
         if wallet in self._paid_cache:
@@ -58,7 +58,8 @@ class HeliusPaidSource(StandardRpcSource):
         hop = await self._funded_by(wallet)
         if hop is None:
             hop = await super().funding(wallet)
-        self._paid_cache[wallet] = hop
+        if hop.complete:
+            self._paid_cache.put(wallet, hop)
         return hop
 
     async def _funded_by(self, wallet: str) -> FundingHop | None:

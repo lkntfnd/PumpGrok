@@ -228,3 +228,78 @@ async def test_rpc_failure_degrades_to_none_not_crash() -> None:
     source = StandardRpcSource(rpc)
     assert await source.curve_complete(CURVE) is None
     assert await source.token_balance(DEV, MINT) is None
+
+
+# # Upgrades: error caching, busy funders, bounded caches
+
+
+async def test_failed_funding_read_is_not_cached() -> None:
+    chain = _rug_world()
+    calls = {"n": 0}
+    good = chain.handle
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(400) if calls["n"] == 1 else good(request)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(flaky))
+    rpc = RpcClient(
+        ["https://rpc.example.invalid"], client, FixtureClock(start=T0), rng=random.Random(1)
+    )
+    source = StandardRpcSource(rpc)
+    first = await source.funding(DEV)
+    assert first.funder is None and not first.complete
+    second = await source.funding(DEV)
+    assert second.funder == FUNDER
+
+
+async def test_busy_funder_is_typed_busy() -> None:
+    chain = _rug_world()
+    for i in range(12):
+        chain.add([FUNDER], tx(slot=400 + i, ts=T0 + i, transfers=[(FUNDER, key(100 + i), 10**9)]))
+    source = StandardRpcSource(_rpc(chain), busy_signatures=10)
+    hop = await source.funding(DEV)
+    assert hop.funder == FUNDER and hop.funder_type == "busy"
+
+
+async def test_quiet_funder_stays_untyped() -> None:
+    source = StandardRpcSource(_rpc(_rug_world()), busy_signatures=10)
+    hop = await source.funding(DEV)
+    assert hop.funder == FUNDER and hop.funder_type is None
+
+
+async def test_funding_cache_is_bounded() -> None:
+    chain = _rug_world()
+    source = StandardRpcSource(_rpc(chain), cache_size=2)
+    for w in (DEV, FUNDER, B1):
+        await source.funding(w)
+    assert len(source._funding_cache) == 2
+
+
+async def test_early_buyers_skipped_when_launch_is_outside_the_window() -> None:
+    # Curve history past the cap: the oldest tx read is not the launch
+    chain = _rug_world()
+    for i in range(30):
+        chain.add(
+            [CURVE],
+            tx(
+                slot=500 + i,
+                ts=T0 + 999 + i,
+                events=[
+                    trade_event(
+                        mint=MINT, user=key(150 + i), ts=T0 + 999 + i, tokens=PCT, sol=1, buy=True
+                    ),
+                ],
+            ),
+        )
+    ev = await gather_evidence(
+        MINT,
+        DEV,
+        StandardRpcSource(_rpc(chain), page_size=10),
+        now=T0 + 2000,
+        limits=ScanLimits(curve_signatures=20),
+    )
+    assert ev.early_buyers == ()
+    assert any("launch" in n for n in ev.notes)
+    report = evaluate(ev, flagged=frozenset())
+    assert "BUNDLED_LAUNCH" not in {f.code for f in report.findings}
