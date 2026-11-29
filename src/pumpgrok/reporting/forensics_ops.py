@@ -19,6 +19,7 @@ from pumpgrok.replay.rng import make_rng
 from pumpgrok.reporting.dashboard import build_dashboard_model, render_dashboard
 from pumpgrok.tools.onchain.rpc import RpcClient
 from pumpgrok.tools.safety.forensics.analytics import OutcomeLog, SnapshotLog, label_pending
+from pumpgrok.tools.safety.forensics.book import FlaggedBook
 from pumpgrok.tools.safety.forensics.helius import build_source, helius_rpc_endpoint
 from pumpgrok.tools.safety.forensics.options import ForensicsOptions
 
@@ -63,3 +64,32 @@ async def label_outcomes(
             now=int(clock.now()),
             horizon_s=options.outcome_horizon_s,
         )
+
+
+def flag_address(options: ForensicsOptions, address: str, *, at: int) -> bool:
+    """Add an operator-supplied address to the flagged book; False when already there.
+
+    The caller validates ``address`` as a public key; entries carry code MANUAL.
+    """
+    book = FlaggedBook(Path(options.flagged_path))
+    if address in book.addresses():
+        return False
+    book.flag(address, code="MANUAL", mint=None, at=at)
+    return True
+
+
+def forensics_status(options: ForensicsOptions) -> list[str]:
+    """Plain status lines; reports whether a key is set, never the key."""
+    keyed = bool(options.helius_api_key.get_secret_value())
+    snaps = SnapshotLog(Path(options.snapshot_path)).read()
+    outs = OutcomeLog(Path(options.outcome_path)).read()
+    return [
+        f"enabled: {'yes' if options.enabled else 'no'}",
+        f"plan: {options.helius_plan}",
+        f"helius key: {'set' if keyed else 'not set'}",
+        f"reads via: {'Helius' if keyed else 'desk RPC list'}",
+        f"pass score: {options.pass_score}",
+        f"flagged addresses: {len(FlaggedBook(Path(options.flagged_path)).addresses())}",
+        f"snapshots: {len(snaps)}",
+        f"labelled: {len(outs)}",
+    ]
