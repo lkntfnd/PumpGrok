@@ -1,5 +1,12 @@
 # PumpGrok - codebase map
 
+## Fork handoff
+
+This is the `lkntfnd/PumpGrok` fork. Read `HANDOFF.md` before changing code: it covers the
+dev-wallet forensics added here (`src/pumpgrok/tools/safety/forensics/`), the seat-per-branch and
+receipt rules CI enforces, the open items in priority order, and where real-money trading stands.
+Never write `approved_by` in a receipt; that line is the human owner's sign-off.
+
 ## Purpose
 
 PumpGrok is a ten-seat paper-first Solana memecoin trading desk in `src/pumpgrok/`.
