@@ -95,6 +95,7 @@ def test_top_level_fields_are_pinned_in_order() -> None:
         "promotion",
         "signer",
         "paper_fees",
+        "forensics",
     )
 
 

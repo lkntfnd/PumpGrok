@@ -7,6 +7,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from pumpgrok.cli.errors import _Parser
+from pumpgrok.cli.forensics_verbs import add_parsers as add_forensics_parsers
 from pumpgrok.cli.validators import _approval_id, _mint, _size_sol, _slippage_bps, _ticket
 from pumpgrok.config.sections.v4 import WAKE_MODES
 
@@ -348,6 +349,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_state(verbs, mode_option)
     _add_events(verbs, mode_option)
     _add_ledger(verbs, mode_option)
+    add_forensics_parsers(verbs, mode_option)
     _add_promotion(verbs, mode_option)
     _add_tail(verbs, mode_option)
     _add_onboarding(verbs, mode_option)

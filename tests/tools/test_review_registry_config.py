@@ -80,9 +80,9 @@ def test_operator_registry_forwards_safety_thresholds(
     seen: dict[str, Any] = {}
     real_factory = tools_mod.build_score_report_tool
 
-    def _spy_factory(rpc: Any, thresholds: Any = None) -> Any:
+    def _spy_factory(rpc: Any, thresholds: Any = None, forensics: Any = None) -> Any:
         seen["thresholds"] = thresholds
-        return real_factory(rpc, thresholds)
+        return real_factory(rpc, thresholds, forensics)
 
     monkeypatch.setattr(tools_mod, "build_score_report_tool", _spy_factory)
     _build(tmp_path, settings)
