@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from pumpgrok.tools.safety.forensics.model import (
     PUMP_SUPPLY_UNITS,
     DevEvidence,
     DevForensicsReport,
+    EarlyBuyer,
     Finding,
     LaunchRecord,
 )
@@ -239,3 +241,159 @@ def test_score_sweep_counts_only_scored_non_kill_cases() -> None:
 def test_empty_efficacy_has_no_rates() -> None:
     eff = evaluate_rules([])
     assert eff.cases == 0 and eff.rug_catch_rate is None and eff.false_kill_rate is None
+
+
+# # Cluster-aware labels: bundled rugs are dumped by linked wallets, not the dev
+
+
+B1, B2 = key(31), key(32)
+
+
+def csnap(*, cluster_units: int = 10 * PCT, taken_at: int = T0) -> Snapshot:
+    return replace(snap(taken_at=taken_at), cluster_wallets=(B1, B2), cluster_units=cluster_units)
+
+
+def _sell(user: str, ts: int, tokens: int) -> object:
+    return view_transaction(
+        f"s-{user[:4]}-{ts}",
+        tx(
+            slot=ts - T0 + 10,
+            ts=ts,
+            events=[trade_event(mint=MINT, user=user, ts=ts, tokens=tokens, sol=1, buy=False)],
+        ),
+    )
+
+
+def test_snapshot_records_linked_cluster_and_old_rows_still_read(tmp_path: Path) -> None:
+    current = LaunchRecord(MINT, T0, PUMP_SUPPLY_UNITS, 5 * PCT, 0, 0, None)
+    ev = DevEvidence(
+        mint=MINT,
+        creator=DEV,
+        now=T0,
+        current=current,
+        prior_launches=(),
+        history_complete=True,
+        funding_chain=(),
+        dev_held_units=5 * PCT,
+        current_curve=CURVE,
+        early_buyers=(
+            EarlyBuyer(B1, 0, DEV, 4 * PCT),
+            EarlyBuyer(B2, 0, DEV, 6 * PCT),
+            EarlyBuyer(key(33), 1, key(34), 9 * PCT),
+        ),
+    )
+    report = DevForensicsReport(
+        verdict="KILL",
+        trust_score=Decimal(10),
+        findings=(),
+        components={},
+        linked_wallets=(B1, B2),
+        cluster_share=Decimal("0.15"),
+        blind_reasons=(),
+    )
+    s = Snapshot.of(ev, report)
+    assert s.cluster_wallets == (B1, B2) and s.cluster_units == 10 * PCT
+    assert s.supply_units == PUMP_SUPPLY_UNITS
+
+    path = tmp_path / "s.jsonl"
+    log = SnapshotLog(path)
+    log.append(s)
+    legacy = json.loads(path.read_text().splitlines()[0])
+    for k in ("cluster_wallets", "cluster_units", "supply_units"):
+        legacy.pop(k)
+    path.write_text(path.read_text() + json.dumps(legacy) + "\n")
+    new, old = log.read()
+    assert new.cluster_wallets == (B1, B2)
+    assert (
+        old.cluster_wallets == ()
+        and old.cluster_units == 0
+        and old.supply_units == PUMP_SUPPLY_UNITS
+    )
+
+
+def test_cluster_dump_labels_rug_by_cluster() -> None:
+    views = [_sell(B1, T0 + 120, 4 * PCT), _sell(B2, T0 + 180, 2 * PCT)]
+    out = label_outcome(
+        csnap(), [], cluster_views=views, curve_complete=False, now=T0 + 600, horizon_s=H
+    )  # type: ignore[arg-type]
+    assert out is not None and out.label == "RUG" and out.rug_by == "cluster"
+    assert out.cluster_sold_fraction == Decimal("0.6")
+
+
+def test_dev_dump_still_labels_rug_by_dev() -> None:
+    views = [_sell(DEV, T0 + 60, 4 * PCT)]
+    out = label_outcome(csnap(), views, curve_complete=False, now=T0 + 600, horizon_s=H)  # type: ignore[arg-type]
+    assert out is not None and out.label == "RUG" and out.rug_by == "dev"
+
+
+def test_tiny_cluster_selling_is_not_a_rug() -> None:
+    # A cluster under 2% of supply selling out is noise, not a rug
+    views = [_sell(B1, T0 + 60, PCT)]
+    out = label_outcome(
+        csnap(cluster_units=PCT),
+        [],
+        cluster_views=views,
+        curve_complete=False,
+        now=T0 + 2 * H,
+        horizon_s=H,
+    )  # type: ignore[arg-type]
+    assert out is not None and out.label == "DIED" and out.rug_by is None
+
+
+def test_cluster_sells_before_the_snapshot_do_not_leak() -> None:
+    views = [_sell(B1, T0 - 30, 9 * PCT)]
+    out = label_outcome(
+        csnap(), [], cluster_views=views, curve_complete=False, now=T0 + 2 * H, horizon_s=H
+    )  # type: ignore[arg-type]
+    assert out is not None and out.label == "DIED" and out.cluster_sold_fraction == Decimal(0)
+
+
+def test_outcome_round_trip_keeps_rug_by_and_reads_old_rows(tmp_path: Path) -> None:
+    path = tmp_path / "o.jsonl"
+    log = OutcomeLog(path)
+    log.append(
+        Outcome(
+            MINT,
+            T0,
+            "RUG",
+            T0 + 1,
+            Decimal("0.1"),
+            rug_by="cluster",
+            cluster_sold_fraction=Decimal("0.7"),
+        )
+    )
+    row = json.loads(path.read_text())
+    row.pop("rug_by"), row.pop("cluster_sold_fraction")
+    path.write_text(path.read_text() + json.dumps(row) + "\n")
+    new, old = log.read()
+    assert new.rug_by == "cluster" and new.cluster_sold_fraction == Decimal("0.7")
+    assert old.rug_by is None and old.cluster_sold_fraction == Decimal(0)
+
+
+class _MapSource:
+    """Per-address histories, counting reads."""
+
+    def __init__(self, histories: dict[str, list[object]]) -> None:
+        self.histories = histories
+        self.asked: list[str] = []
+
+    async def signatures(self, address: str, *, max_items: int) -> tuple[list[str], bool]:
+        self.asked.append(address)
+        return [address], True
+
+    async def views(self, sigs: list[str]) -> list[object]:
+        return [v for s in sigs for v in self.histories.get(s, [])]
+
+    async def curve_complete(self, _c: str) -> bool | None:
+        return False
+
+
+async def test_label_pending_reads_each_cluster_wallet(tmp_path: Path) -> None:
+    snaps = SnapshotLog(tmp_path / "s.jsonl")
+    snaps.append(csnap())
+    outcomes = OutcomeLog(tmp_path / "o.jsonl")
+    source = _MapSource({B1: [_sell(B1, T0 + 50, 4 * PCT)], B2: [_sell(B2, T0 + 70, 3 * PCT)]})
+    assert await label_pending(snaps, outcomes, source, now=T0 + 3600, horizon_s=H) == 1  # type: ignore[arg-type]
+    (row,) = outcomes.read()
+    assert row.label == "RUG" and row.rug_by == "cluster"
+    assert set(source.asked) == {DEV, B1, B2}
