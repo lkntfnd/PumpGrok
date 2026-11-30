@@ -16,9 +16,15 @@ from typing import Any, Literal, Protocol, get_args
 
 from pumpgrok.tools.onchain.pump_events import TradeEvent
 from pumpgrok.tools.safety.forensics.extract import TxView
-from pumpgrok.tools.safety.forensics.model import DevEvidence, DevForensicsReport, Verdict
+from pumpgrok.tools.safety.forensics.model import (
+    PUMP_SUPPLY_UNITS,
+    DevEvidence,
+    DevForensicsReport,
+    Verdict,
+)
 
 Label = Literal["RUG", "GRADUATED", "DIED"]
+RugBy = Literal["dev", "cluster"]
 LABELS: tuple[str, ...] = get_args(Label)
 VERDICTS: tuple[str, ...] = get_args(Verdict)
 SWEEP_SCORES = tuple(Decimal(s) for s in range(30, 95, 5))
@@ -39,10 +45,15 @@ class Snapshot:
     cluster_share: Decimal
     dev_acquired_units: int
     dev_sold_units: int
+    # Linked early buyers and what they held at decision time (rows before v2 read empty)
+    cluster_wallets: tuple[str, ...] = ()
+    cluster_units: int = 0
+    supply_units: int = PUMP_SUPPLY_UNITS
 
     @classmethod
     def of(cls, ev: DevEvidence, report: DevForensicsReport) -> Snapshot:
         cur = ev.current
+        linked = set(report.linked_wallets)
         return cls(
             taken_at=ev.now,
             mint=ev.mint,
@@ -54,6 +65,9 @@ class Snapshot:
             cluster_share=report.cluster_share,
             dev_acquired_units=cur.dev_acquired_units if cur else 0,
             dev_sold_units=cur.dev_sold_total_units if cur else 0,
+            cluster_wallets=report.linked_wallets,
+            cluster_units=sum(b.held_units for b in ev.early_buyers if b.wallet in linked),
+            supply_units=ev.supply_units,
         )
 
     @property
@@ -68,6 +82,9 @@ class Outcome:
     label: Label
     labeled_at: int
     dev_sold_fraction: Decimal
+    # Who dumped: the creator wallet or its linked cluster (rows before v2 read None)
+    rug_by: RugBy | None = None
+    cluster_sold_fraction: Decimal = Decimal(0)
 
     @property
     def key(self) -> tuple[str, int]:
@@ -130,6 +147,9 @@ class SnapshotLog(_JsonlLog):
                         cluster_share=Decimal(str(r["cluster_share"])),
                         dev_acquired_units=int(r["dev_acquired_units"]),
                         dev_sold_units=int(r["dev_sold_units"]),
+                        cluster_wallets=tuple(r.get("cluster_wallets") or ()),
+                        cluster_units=int(r.get("cluster_units", 0)),
+                        supply_units=int(r.get("supply_units", PUMP_SUPPLY_UNITS)),
                     )
                 )
             except (KeyError, TypeError, ValueError, ArithmeticError):
@@ -152,6 +172,8 @@ class OutcomeLog(_JsonlLog):
                         label=r["label"],
                         labeled_at=int(r["labeled_at"]),
                         dev_sold_fraction=Decimal(str(r["dev_sold_fraction"])),
+                        rug_by=r.get("rug_by"),
+                        cluster_sold_fraction=Decimal(str(r.get("cluster_sold_fraction", 0))),
                     )
                 )
             except (KeyError, TypeError, ValueError, ArithmeticError):
@@ -162,37 +184,61 @@ class OutcomeLog(_JsonlLog):
 # # Labelling
 
 
-def _dev_trades_after(snap: Snapshot, views: Sequence[TxView]) -> tuple[int, int]:
-    """(bought, sold) by the creator on the mint strictly after the snapshot."""
+def _trades_after(
+    users: frozenset[str], mint: str, after: int, views: Sequence[TxView]
+) -> tuple[int, int]:
+    """(bought, sold) by ``users`` on ``mint`` strictly after ``after``; each tx counted once."""
     bought = sold = 0
+    seen: set[str] = set()
     for view in views:
-        if view.failed:
+        if view.failed or view.signature in seen:
             continue
+        seen.add(view.signature)
         for ev in view.events:
-            if not isinstance(ev, TradeEvent) or ev.user != snap.creator or ev.mint != snap.mint:
+            if not isinstance(ev, TradeEvent) or ev.user not in users or ev.mint != mint:
                 continue
-            if ev.timestamp > snap.taken_at:
+            if ev.timestamp > after:
                 bought += ev.token_amount if ev.is_buy else 0
                 sold += 0 if ev.is_buy else ev.token_amount
     return bought, sold
+
+
+def _fraction(sold: int, stake: int) -> Decimal:
+    return min(Decimal(1), Decimal(sold) / Decimal(stake)) if stake > 0 else Decimal(0)
 
 
 def label_outcome(
     snap: Snapshot,
     creator_views: Sequence[TxView],
     *,
+    cluster_views: Sequence[TxView] = (),
     curve_complete: bool | None,
     now: int,
     horizon_s: int,
     rug_sell_fraction: Decimal = Decimal("0.5"),
+    min_cluster_share: Decimal = Decimal("0.02"),
 ) -> Outcome | None:
-    """RUG beats GRADUATED beats DIED; ``None`` while immature or unreadable."""
-    bought, sold = _dev_trades_after(snap, creator_views)
-    stake = snap.dev_acquired_units - snap.dev_sold_units + bought
-    fraction = min(Decimal(1), Decimal(sold) / Decimal(stake)) if stake > 0 else Decimal(0)
+    """RUG beats GRADUATED beats DIED; ``None`` while immature or unreadable.
+
+    A rug is the creator, or a linked cluster holding at least ``min_cluster_share`` of
+    supply at decision time, selling ``rug_sell_fraction`` or more after the snapshot.
+    """
+    bought, sold = _trades_after(frozenset({snap.creator}), snap.mint, snap.taken_at, creator_views)
+    dev_fraction = _fraction(sold, snap.dev_acquired_units - snap.dev_sold_units + bought)
+    c_bought, c_sold = _trades_after(
+        frozenset(snap.cluster_wallets), snap.mint, snap.taken_at, cluster_views
+    )
+    cluster_fraction = _fraction(c_sold, snap.cluster_units + c_bought)
+    cluster_counts = Decimal(snap.cluster_units) >= min_cluster_share * Decimal(snap.supply_units)
+
+    rug_by: RugBy | None = None
+    if dev_fraction >= rug_sell_fraction:
+        rug_by = "dev"
+    elif cluster_counts and cluster_fraction >= rug_sell_fraction:
+        rug_by = "cluster"
 
     label: Label | None
-    if fraction >= rug_sell_fraction:
+    if rug_by is not None:
         label = "RUG"
     elif curve_complete is True:
         label = "GRADUATED"
@@ -202,7 +248,7 @@ def label_outcome(
         label = "DIED"
     if label is None:
         return None
-    return Outcome(snap.mint, snap.taken_at, label, now, fraction)
+    return Outcome(snap.mint, snap.taken_at, label, now, dev_fraction, rug_by, cluster_fraction)
 
 
 class LabelSource(Protocol):
@@ -219,20 +265,35 @@ async def label_pending(
     now: int,
     horizon_s: int = 86_400,
     creator_scan: int = 300,
+    wallet_scan: int = 50,
 ) -> int:
-    """Label every snapshot that has no outcome yet; returns how many were written."""
+    """Label every snapshot that has no outcome yet; returns how many were written.
+
+    Reads the creator's history and each linked cluster wallet's own short history
+    (bundle wallets trade a handful of times), each address once per pass.
+    """
     done = {o.key for o in outcomes.read()}
     history: dict[str, list[TxView]] = {}
     wrote = 0
     for snap in snapshots.read():
         if snap.key in done:
             continue
-        if snap.creator not in history:
-            sigs, _ = await source.signatures(snap.creator, max_items=creator_scan)
-            history[snap.creator] = await source.views(sigs)
+        for address, cap in (
+            (snap.creator, creator_scan),
+            *((w, wallet_scan) for w in snap.cluster_wallets),
+        ):
+            if address not in history:
+                sigs, _ = await source.signatures(address, max_items=cap)
+                history[address] = await source.views(sigs)
+        cluster_views = [v for w in snap.cluster_wallets for v in history[w]]
         complete = await source.curve_complete(snap.curve) if snap.curve else None
         outcome = label_outcome(
-            snap, history[snap.creator], curve_complete=complete, now=now, horizon_s=horizon_s
+            snap,
+            history[snap.creator],
+            cluster_views=cluster_views,
+            curve_complete=complete,
+            now=now,
+            horizon_s=horizon_s,
         )
         if outcome is not None:
             outcomes.append(outcome)
