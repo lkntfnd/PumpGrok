@@ -15,7 +15,7 @@ from pathlib import Path
 
 from pumpgrok.config.settings import Settings
 from pumpgrok.datafeed.launches import Stage
-from pumpgrok.datafeed.live_desk import DeskConfig, LiveDesk, LiveDeskError
+from pumpgrok.datafeed.live_desk import FORENSICS_OFF, DeskConfig, LiveDesk, LiveDeskError
 from pumpgrok.datafeed.logs import PUMP_PROGRAM_ID
 from pumpgrok.datafeed.price import LivePriceSource
 from pumpgrok.datafeed.transport import open_rpc_subscription
@@ -54,6 +54,8 @@ async def serve_live_desk(
     """Run the desk until SIGINT or SIGTERM. Returns the shutdown exit code."""
     if settings.effective_mode != "paper":
         raise LiveDeskError("the live-data desk runs in paper mode only")
+    if not settings.forensics.enabled:
+        raise LiveDeskError(FORENSICS_OFF)
     clock = WallClock()
     config = DeskConfig(
         buy_lamports=settings.limits.min_trade_lamports,

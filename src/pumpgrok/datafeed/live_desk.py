@@ -47,6 +47,7 @@ from pumpgrok.tools.onchain.pump_events import (
 
 __all__ = [
     "DESK_SEAT_CADENCES",
+    "FORENSICS_OFF",
     "DeskConfig",
     "LiveDesk",
     "LiveDeskError",
@@ -65,6 +66,12 @@ FILLED = frozenset({"filled", "partial"})
 
 Cycle = Callable[[SeatContext], Awaitable[Mapping[str, Any] | None]]
 SocketOpener = Callable[[], AsyncIterator[Mapping[str, object]]]
+
+
+FORENSICS_OFF = (
+    "dev-wallet forensics is off; set PUMPGROK_FORENSICS__ENABLED=true and "
+    "PUMPGROK_FORENSICS__HELIUS_API_KEY so every BUY is screened"
+)
 
 
 class LiveDeskError(ValueError):
@@ -160,10 +167,7 @@ class LiveDesk:
     ) -> None:
         screen = root.risk.creator_screen
         if screen is None:
-            raise LiveDeskError(
-                "dev-wallet forensics is off; set PUMPGROK_FORENSICS__ENABLED=true and "
-                "PUMPGROK_FORENSICS__HELIUS_API_KEY so every BUY is screened"
-            )
+            raise LiveDeskError(FORENSICS_OFF)
         if not isinstance(root.adapter, PaperAdapter):
             raise LiveDeskError("the live-data desk trades on the paper adapter only")
         self.root, self.prices, self.health, self.clock = root, prices, health, clock
