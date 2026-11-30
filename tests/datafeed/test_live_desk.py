@@ -17,6 +17,9 @@ from pumpgrok.datafeed.live_desk import DeskConfig, LiveDesk, LiveDeskError, Sco
 from pumpgrok.datafeed.logs import PUMP_PROGRAM_ID
 from pumpgrok.datafeed.price import LivePriceSource
 from pumpgrok.events.sources import SourceSupervisor
+from pumpgrok.execution import entry_hook
+from pumpgrok.execution.paper_adapter import buy as paper_buy
+from pumpgrok.execution.paper_adapter import confirm_stages as paper_confirm
 from pumpgrok.ledger.autonomy import autonomy_rows
 from pumpgrok.ledger.store import LedgerStore
 from pumpgrok.replay.clock import FixtureClock, format_ts_utc
@@ -123,23 +126,25 @@ def _desk(
     *,
     forensics: bool = True,
     verdict: str = "PASS",
+    fresh: bool = True,
 ) -> tuple[LiveDesk, _Screener | None, FixtureClock]:
     clock = FixtureClock(start=START)
     ledger = tmp_path / "ledger.sqlite"
     settings = load_settings()
-    store = LedgerStore(str(ledger))
-    ensure_paper_genesis(store, settings.risk)
-    store.append_batch(
-        autonomy_rows(
-            "autonomous-paper",
-            "human:test",
-            previous="manual-ticket",
-            ts_utc=format_ts_utc(START),
-            source="paper",
-            correlation_id="desk",
+    if fresh:
+        store = LedgerStore(str(ledger))
+        ensure_paper_genesis(store, settings.risk)
+        store.append_batch(
+            autonomy_rows(
+                "autonomous-paper",
+                "human:test",
+                previous="manual-ticket",
+                ts_utc=format_ts_utc(START),
+                source="paper",
+                correlation_id="desk",
+            )
         )
-    )
-    store.close()
+        store.close()
     monkeypatch.setattr(
         tools_module, "build_forensics_runner", lambda *a, **k: object() if forensics else None
     )
@@ -378,3 +383,77 @@ async def _broken(*frames: dict[str, object]) -> AsyncIterator[dict[str, object]
     for frame in frames:
         yield frame
     raise ConnectionError("socket dropped")
+
+
+def _admit_live_prices(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test-only: open the paper adapter's live-price gate to exercise fills and exits."""
+    for module in (paper_buy, paper_confirm, entry_hook):
+        monkeypatch.setattr(module, "rpc_curve_price_allowed", lambda **_kw: True)
+
+
+async def _seat(desk: LiveDesk, seat: str) -> Mapping[str, Any] | None:
+    ctx = SeatContext(seat_id=seat, clock=desk.clock, rng=make_rng(0), store=desk.root.store)
+    return await desk.cycles()[seat](ctx)
+
+
+def test_a_filled_buy_is_held_then_sold_on_the_stop_loss(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _admit_live_prices(monkeypatch)
+    desk, _screener, clock = _desk(tmp_path, monkeypatch)
+    try:
+        _launch_and_buyers(desk, clock)
+        result = asyncio.run(_one_pass(desk))
+        assert result["bot-04-sniper"] == {"orders": 1, "results": {MINT: "filled"}}
+        assert [launch.stage for launch in desk.book] == [Stage.BOUGHT]
+
+        clock.advance_to(START + 140)
+        desk.apply_frame(
+            _frame(_trade(BUYERS[1], is_buy=False, vsol=20_000_000_000, vtok=10**15), sig="dump")
+        )
+        exit_result = asyncio.run(_seat(desk, "bot-06-exit"))
+
+        assert exit_result == {"rule_sells": 1, "open": 0, "released": 1}
+        [closed] = _rows(desk, "PositionClosed")
+        assert closed["payload"]["mint"] == MINT
+        assert len(desk.book) == 0
+    finally:
+        asyncio.run(desk.close())
+        desk.root.store.close()
+
+
+def test_a_restarted_desk_reseeds_open_positions_and_continues_tickets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _admit_live_prices(monkeypatch)
+    desk, _screener, clock = _desk(tmp_path, monkeypatch)
+    _launch_and_buyers(desk, clock)
+    asyncio.run(_one_pass(desk))
+    asyncio.run(desk.close())
+    desk.root.store.close()
+
+    again, _screener2, _clock2 = _desk(tmp_path, monkeypatch, fresh=False)
+    try:
+        assert asyncio.run(again.reseed_held()) == 1
+        assert [(launch.mint, launch.stage) for launch in again.book] == [(MINT, Stage.BOUGHT)]
+        assert again._ticket() == "SOL-20251201-002"
+    finally:
+        asyncio.run(again.close())
+        again.root.store.close()
+
+
+def test_a_launch_evicted_before_its_buy_is_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk, _screener, clock = _desk(tmp_path, monkeypatch)
+    try:
+        _launch_and_buyers(desk, clock)
+        asyncio.run(_seat(desk, "bot-05-rug"))
+        asyncio.run(desk.drain_screening())
+        desk.book.drop(MINT)
+
+        assert asyncio.run(desk._buy_one(MINT)) == "skipped:left_book"
+        assert _rows(desk, "OrderRejected") == []
+    finally:
+        asyncio.run(desk.close())
+        desk.root.store.close()

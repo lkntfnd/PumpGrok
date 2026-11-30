@@ -348,10 +348,33 @@ class OperatorRoot:
 
 
 def build_operator_registry(
-    **kwargs: Any,
+    *,
+    data_dir: Path,
+    repo_root: Path,
+    settings: Settings,
+    clock: Clock | None = None,
+    ledger_path: Path | None = None,
+    price_source: PriceSource | None = None,
+    replay: VerifiedReplay | None = None,
+    live_source: LivePriceSource | None = None,
+    p_drop: float = 0.0,
+    seed: int | None = None,
+    operator_gate: Callable[[str, str], bool] | None = None,
 ) -> tuple[ToolRegistry, dict[str, BotManifest], httpx.AsyncClient]:
     """Compose the operator registry; see :func:`compose_operator_root` for the arguments."""
-    root = compose_operator_root(**kwargs)
+    root = compose_operator_root(
+        data_dir=data_dir,
+        repo_root=repo_root,
+        settings=settings,
+        clock=clock,
+        ledger_path=ledger_path,
+        price_source=price_source,
+        replay=replay,
+        live_source=live_source,
+        p_drop=p_drop,
+        seed=seed,
+        operator_gate=operator_gate,
+    )
     return root.registry, root.manifests, root.client
 
 

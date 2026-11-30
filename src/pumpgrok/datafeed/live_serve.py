@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
 
 from pumpgrok.config.settings import Settings
@@ -70,16 +70,20 @@ async def serve_live_desk(
         max_age_s=PRICE_MAX_AGE_S,
         max_observations=config.book_capacity * 2,
     )
-    root = build_live_operator_root(
-        data_dir=data_dir / "desk",
-        repo_root=repo_root,
-        settings=settings,
-        clock=clock,
-        ledger_path=PAPER_LEDGER_PATH,
-        live_source=prices,
-        seed=settings.replay.seed,
-    )
     health_path = str(data_dir / "health.json")
+    try:
+        root = build_live_operator_root(
+            data_dir=data_dir / "desk",
+            repo_root=repo_root,
+            settings=settings,
+            clock=clock,
+            ledger_path=PAPER_LEDGER_PATH,
+            live_source=prices,
+            seed=settings.replay.seed,
+        )
+    except BaseException:
+        health.close()
+        raise
     try:
         desk = LiveDesk(
             root=root,
@@ -92,13 +96,48 @@ async def serve_live_desk(
             seed=settings.replay.seed,
             health_path=health_path,
         )
+        held = await desk.reseed_held()
     except BaseException:
         await root.client.aclose()
         health.close()
         root.store.close()
         raise
-    server = HealthServer(clock, desk.supervisor.health_status, desk.supervisor.ready)
+    log.info("live desk resumed %d open position(s)", held)
+    return await _serve(
+        desk,
+        ws_url=ws_url,
+        data_dir=data_dir,
+        health_path=health_path,
+        health_host=health_host,
+        health_port=health_port,
+    )
+
+
+def _stop_on_feed_death(desk: LiveDesk) -> Callable[[asyncio.Task[None]], None]:
+    """A feed that ends on its own leaves the desk blind: stop the supervisor instead."""
+
+    def done(task: asyncio.Task[None]) -> None:
+        if task.cancelled():
+            return
+        log.error("logs feed ended unexpectedly: %r", task.exception())
+        desk.supervisor.request_stop("feed_ended")
+
+    return done
+
+
+async def _serve(
+    desk: LiveDesk,
+    *,
+    ws_url: str,
+    data_dir: Path,
+    health_path: str,
+    health_host: str,
+    health_port: int,
+) -> int:
+    server = HealthServer(desk.clock, desk.supervisor.health_status, desk.supervisor.ready)
     feed = asyncio.ensure_future(desk.feed(lambda: logs_socket(ws_url)))
+    feed.add_done_callback(_stop_on_feed_death(desk))
+    code = 1
     try:
         if health_port > 0:
             bound = await server.start(health_host, health_port)
@@ -107,21 +146,25 @@ async def serve_live_desk(
         log.info("live desk serving, autonomy=%s", desk.supervisor.autonomy_level)
         await desk.supervisor.serve_forever()
     finally:
+        # No new entries while seats drain: a BUY placed now would have no feed behind it
+        desk.halt_entries()
         feed.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
+        with contextlib.suppress(Exception, asyncio.CancelledError):
             await feed
-        await desk.close()
-        code = await shutdown(
-            desk.supervisor,
-            store=root.store,
-            health_path=health_path,
-            journal_dir=str(data_dir / "journal"),
-            trades_path=str(data_dir / "trades.jsonl"),
-        )
-        with contextlib.suppress(Exception):
-            await server.stop()
-        root.store.close()
-        log.info("live desk stopped (%d held)", len(desk.book.at(Stage.BOUGHT)))
+        try:
+            code = await shutdown(
+                desk.supervisor,
+                store=desk.root.store,
+                health_path=health_path,
+                journal_dir=str(data_dir / "journal"),
+                trades_path=str(data_dir / "trades.jsonl"),
+            )
+        finally:
+            await desk.close()
+            with contextlib.suppress(Exception):
+                await server.stop()
+            desk.root.store.close()
+            log.info("live desk stopped (%d held)", len(desk.book.at(Stage.BOUGHT)))
     return code
 
 

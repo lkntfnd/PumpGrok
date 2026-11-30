@@ -63,6 +63,9 @@ DESK_SEAT_CADENCES: dict[str, float] = {SNIPER: 1.0, RUG: 2.0, EXIT: 2.0}
 #: Equity checks need a mark younger than ``mtm_interval_s`` (60 s); mark at half of it.
 MARK_EVERY_S = 30.0
 FILLED = frozenset({"filled", "partial"})
+#: Ticket ids are ``SOL-YYYYMMDD-NNN``; rows that carry one seed the day's next number.
+MAX_TICKETS_PER_DAY = 999
+TICKET_ROWS = ("ApprovalRecorded", "OrderPlaced", "OrderRejected", "PositionOpened")
 
 Cycle = Callable[[SeatContext], Awaitable[Mapping[str, Any] | None]]
 SocketOpener = Callable[[], AsyncIterator[Mapping[str, object]]]
@@ -149,7 +152,7 @@ def _granted(root: OperatorRoot, seat: str, tool: str, ceiling: SideEffect, ids:
 
 
 class LiveDesk:
-    """The composed desk. Build with :meth:`build`; drive with :meth:`run`."""
+    """The composed desk: feed with :meth:`feed`, tick with ``supervisor``, then :meth:`close`."""
 
     def __init__(
         self,
@@ -196,6 +199,9 @@ class LiveDesk:
         self._inflight: set[str] = set()
         self._last_mark = -MARK_EVERY_S
         self._orders = 0
+        self._ticket_day = ""
+        self._entries_halted = False
+        self._ticket_seq = 0
         self.stats: dict[str, int] = {"frames": 0, "malformed": 0, "truncated": 0, "events": 0}
         self.supervisor = Supervisor(
             store=root.store,
@@ -210,6 +216,30 @@ class LiveDesk:
             risk=root.risk,
             seat_cadences=DESK_SEAT_CADENCES,
         )
+
+    async def reseed_held(self) -> int:
+        """Put every position already open in the ledger back in the book as bought.
+
+        The book is in memory and the ledger outlives the process: without this a position
+        held across a restart would get no price from the feed, so no exit rule could fire.
+        """
+        now = self.clock.now()
+        held = 0
+        for position in await self._adapter.positions():
+            launch = Launch(
+                mint=position.mint,
+                creator="",
+                curve_account="",
+                name="",
+                uri="",
+                created_at=now,
+                last_trade_at=now,
+                s_lamports=0,
+                t_units=0,
+                stage=Stage.BOUGHT,
+            )
+            held += self.book.create(launch)
+        return held
 
     # -- feed ---------------------------------------------------------------
 
@@ -347,6 +377,8 @@ class LiveDesk:
 
     async def _rug(self, ctx: SeatContext) -> dict[str, Any]:
         """Expire idle launches, then screen each one the candidate filter now admits."""
+        if self._entries_halted:
+            return {"halted": True}
         now = self.clock.now()
         expired = self.book.expire(now)
         started = 0
@@ -369,37 +401,64 @@ class LiveDesk:
     async def _screen_one(self, launch: Launch) -> None:
         try:
             refusal = await self._screener(launch)
+            if refusal is None:
+                refusal = self._screen.refusal(launch.mint, self.clock.now())
         except Exception as exc:
             refusal = f"screen failed: {type(exc).__name__}"
-        if refusal is None:
-            refusal = self._screen.refusal(launch.mint, self.clock.now())
         if refusal is not None:
             log.info("skip %s (%s)", launch.mint[:8], refusal)
             self.book.drop(launch.mint)
             return
         self.book.advance(launch.mint, Stage.READY)
 
+    def halt_entries(self) -> None:
+        """Stop screening and buying; exits keep running. Used at shutdown."""
+        self._entries_halted = True
+
     async def _sniper(self, ctx: SeatContext) -> dict[str, Any]:
-        if ctx.observe_only:
-            return {"orders": 0, "observe_only": True}
+        if ctx.observe_only or self._entries_halted:
+            return {"orders": 0, "observe_only": ctx.observe_only}
         results: dict[str, str] = {}
         for launch in self.book.at(Stage.READY):
-            # The curve read also fills the reserves cache the risk liquidity floor reads
-            if await self.prices.curve(launch.mint) is None:
-                self.book.drop(launch.mint)
-                results[launch.mint] = "skipped:no_fresh_price"
-                continue
-            self.book.advance(launch.mint, Stage.BOUGHT)
-            self._inflight.add(launch.mint)
-            try:
-                await self._refresh_marks(force=True)
-                status, reason = await self._place_buy(launch)
-            finally:
-                self._inflight.discard(launch.mint)
-            results[launch.mint] = status if status in FILLED else f"{status}:{reason}"
-            if status not in FILLED:
-                self.book.drop(launch.mint)
+            results[launch.mint] = await self._buy_one(launch.mint)
         return {"orders": len(results), "results": results}
+
+    async def _buy_one(self, mint: str) -> str:
+        """Buy one ready launch. Each await can let the feed evict it, so recheck first."""
+        launch = self.book.get(mint)
+        if launch is None or launch.stage is not Stage.READY:
+            return "skipped:left_book"
+        ticket = await self._claim(mint)
+        if not ticket.startswith("SOL-"):
+            return ticket
+        self._inflight.add(mint)
+        try:
+            await self._refresh_marks(force=True)
+            status, reason = await self._place_buy(launch, ticket)
+        except Exception as exc:
+            # The order may or may not exist: keep it bought, the exit seat releases it if flat
+            log.warning("buy %s failed: %s", mint[:8], type(exc).__name__)
+            return f"error:{type(exc).__name__}"
+        finally:
+            self._inflight.discard(mint)
+        if status not in FILLED:
+            self.book.drop(mint)
+            return f"{status}:{reason}"
+        return status
+
+    async def _claim(self, mint: str) -> str:
+        """Move a ready launch to bought with its ticket, or say why it is skipped."""
+        # The curve read also fills the reserves cache the risk liquidity floor reads
+        if await self.prices.curve(mint) is None:
+            self.book.drop(mint)
+            return "skipped:no_fresh_price"
+        if not self.book.advance(mint, Stage.BOUGHT):
+            return "skipped:left_book"
+        ticket = self._ticket()
+        if ticket is None:
+            self.book.drop(mint)
+            return "skipped:tickets_exhausted"
+        return ticket
 
     async def _exit(self, ctx: SeatContext) -> dict[str, Any]:
         sold = [] if ctx.observe_only else await self.exits.check(self.clock.now())
@@ -415,10 +474,28 @@ class LiveDesk:
 
     # -- orders -------------------------------------------------------------
 
-    def _ticket(self) -> str:
-        self._orders += 1
+    def _ticket(self) -> str | None:
+        """The next unused BUY ticket of the UTC day, or None once the day's 999 are used.
+
+        Seeded from the ledger on the first BUY of a day, so a restart never reissues a
+        ticket the exit rules have already closed.
+        """
         day = datetime.fromtimestamp(self.clock.now(), UTC).strftime("%Y%m%d")
-        return f"SOL-{day}-{(self._orders - 1) % 999 + 1:03d}"
+        if day != self._ticket_day:
+            prefix = f"SOL-{day}-"
+            used = [
+                int(ticket[len(prefix) :])
+                for row in self.root.store.read(types=list(TICKET_ROWS), limit=None)
+                if isinstance(ticket := (row.get("payload") or {}).get("ticket_id"), str)
+                and ticket.startswith(prefix)
+                and ticket[len(prefix) :].isdigit()
+            ]
+            self._ticket_day, self._ticket_seq = day, max(used, default=0)
+        if self._ticket_seq >= MAX_TICKETS_PER_DAY:
+            return None
+        self._ticket_seq += 1
+        self._orders += 1
+        return f"SOL-{day}-{self._ticket_seq:03d}"
 
     async def _settle(self, tool: Tool, seat: str, fields: dict[str, Any]) -> tuple[str, str]:
         decision_id = self.ids.ulid()
@@ -435,12 +512,12 @@ class LiveDesk:
         result = settled.model_dump(mode="json")
         return str(result["status"]), str(result["reason"] or "")
 
-    async def _place_buy(self, launch: Launch) -> tuple[str, str]:
+    async def _place_buy(self, launch: Launch, ticket: str) -> tuple[str, str]:
         return await self._settle(
             self._buy,
             SNIPER,
             {
-                "ticket_id": self._ticket(),
+                "ticket_id": ticket,
                 "mint": launch.mint,
                 "side": "buy",
                 "size_lamports": self.config.buy_lamports,
