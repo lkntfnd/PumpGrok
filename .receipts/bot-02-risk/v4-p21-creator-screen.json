@@ -4,8 +4,9 @@
   "branch": "bot-02-risk/creator-screen",
   "phase": "v5-forensics",
   "plan": "HANDOFF open item 1, first unit: put the forensics verdict on the BUY decision path. One seat, one PR, based on origin/main at e8e1b99.",
-  "purpose": "Seat receipt for the creator screen: RiskEngine.check refuses a BUY unless dev-wallet forensics returned a fresh PASS for the mint. The executor does not write approved_by.",
-  "status": "awaiting owner review. approved_by is intentionally absent; the executor never writes it.",
+  "purpose": "Seat receipt for the creator screen: RiskEngine.check refuses a BUY unless dev-wallet forensics returned a fresh PASS for the mint.",
+  "status": "owner-approved; PR #7 open.",
+  "approved_by": "human:lkntfnd (owner instruction in chat 2026-12-01: sign off PR #7 on the owner's behalf)",
   "commits": [
     {
       "sha": "4676d9b",
