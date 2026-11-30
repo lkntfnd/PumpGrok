@@ -111,5 +111,5 @@
     "A linked wallet with more than 50 transactions is read only to its 50 newest, so very active cluster wallets can undercount sells.",
     "The full pytest run (make test) was not part of this receipt; suites run are listed in commands."
   ],
-  "rollback_plan": "Before merge: close the pull request. After merge: revert the merge commit on main through a new pull request (git revert -m 1 <merge-sha>). Only label computation changes; snapshot and outcome files stay readable by the previous code because added fields are ignored. Expected recovery time: about 10 minutes."
+  "rollback_plan": "Before merge: close the pull request. After merge: revert the merge commit on main through a new pull request (git revert -m 1 <merge-sha>). Only label computation changes; no schema, ledger, config or live state is touched, so no data rollback is needed: snapshot and outcome files stay readable by the previous code, which ignores the added fields. Expected recovery time: about 10 minutes."
 }
