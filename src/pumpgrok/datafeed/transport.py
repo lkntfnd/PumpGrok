@@ -17,7 +17,12 @@ from typing import NamedTuple, Protocol
 import httpx
 from websockets.asyncio.client import connect
 
-from pumpgrok.datafeed.readonly import ReadOnlyBoundary, ReadTransport, _validate_endpoint
+from pumpgrok.datafeed.readonly import (
+    ReadOnlyBoundary,
+    ReadTransport,
+    _validate_endpoint,
+    check_method,
+)
 from pumpgrok.replay.clock import Clock
 from pumpgrok.replay.live_recorder import TRANSACTION_STREAM
 
@@ -106,6 +111,23 @@ async def open_websocket(url: str, *, stream: str) -> AsyncIterator[object]:
     async with connect(url, proxy=None, max_queue=_WS_MAX_QUEUE) as socket:
         async for message in socket:
             yield message
+
+
+async def open_rpc_subscription(
+    url: str, method: str, params: list[object]
+) -> AsyncIterator[dict[str, object]]:
+    """Open one read-only RPC websocket, send its one subscription, yield each decoded message.
+
+    A Solana subscription is a message on the socket itself: an HTTP request opens nothing.
+    The method must be on the read-only allowlist and the URL must pass the keyless policy.
+    """
+    check_method(method)
+    _validate_endpoint(url)
+    request = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    async with connect(url, proxy=None, max_queue=_WS_MAX_QUEUE) as socket:
+        await socket.send(json.dumps(request))
+        async for message in socket:
+            yield _object_payload(message)
 
 
 class Arrival(NamedTuple):
