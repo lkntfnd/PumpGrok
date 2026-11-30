@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from pumpgrok.core.risk_budget import RiskBudget
     from pumpgrok.engine.reputation import ReputationBook
     from pumpgrok.ledger.store import LedgerStore
+    from pumpgrok.risk.creator_screen import CreatorScreen
     from pumpgrok.risk.limits import EngineLimits
 
 from pumpgrok.core.errors import CorruptState
@@ -97,6 +98,7 @@ class _EngineSteps:
         _mode: Literal["paper", "live"]
         _autonomy: Literal["manual-ticket", "autonomous-paper"]
         _reputation: ReputationBook | None
+        _creator_screen: CreatorScreen | None
         _live_check: Callable[[], list[str]] | None
         _live_exit_resolver: LiveExitResolver | None
         _observe_only: frozenset[str]
@@ -113,6 +115,7 @@ class _EngineSteps:
         ) -> ApprovalRecord: ...
         def _creator_of(self, mint: str, state: LedgerState) -> str: ...
         def _creator_open(self, creator: str, state: LedgerState) -> bool: ...
+        def _screen_refusal(self, order: OrderRequest) -> str | None: ...
 
     def _halt_row(
         self,
@@ -275,6 +278,10 @@ class _EngineSteps:
         if ctx.is_buy and self._reputation is not None and self._reputation.degraded:
             self._write_reputation_escalation(ctx)
             raise _Fail("reputation_degraded", "reputation book degraded")
+        if ctx.is_buy:
+            screened = self._screen_refusal(ctx.order)
+            if screened is not None:
+                raise _Fail("creator_screen", screened)
         if ctx.open_breakers:
             raise _Fail("breaker_open", f"breaker={sorted(ctx.open_breakers)[0]}")
         if ctx.order.mint in ctx.killed:

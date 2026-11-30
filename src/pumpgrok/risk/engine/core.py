@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pumpgrok.core.adapter import OrderRequest, Side
 from pumpgrok.core.approvals import ApprovalRecord
@@ -47,6 +47,9 @@ from pumpgrok.risk.killswitch import SEAT_RE, FlattenOrder, KillState, KillSwitc
 from pumpgrok.risk.limits import EngineLimits
 from pumpgrok.risk.strategy_slice import SliceConfig, killed_strategies
 
+if TYPE_CHECKING:
+    from pumpgrok.risk.creator_screen import CreatorScreen
+
 
 class RiskEngine(_EngineSteps):
     """Evaluates the 19 R34 steps for one order (paper-engine.md 5.2).
@@ -78,6 +81,7 @@ class RiskEngine(_EngineSteps):
         reputation: ReputationBook | None = None,
         slice_config: SliceConfig | None = None,
         feed_health: Any = None,
+        creator_screen: CreatorScreen | None = None,
     ) -> None:
         self._store = store
         self._budget = budget
@@ -87,6 +91,7 @@ class RiskEngine(_EngineSteps):
         self._mode = mode
         self._autonomy = autonomy
         self._reputation = reputation
+        self._creator_screen = creator_screen
         self._flatten_hook: Callable[[], Awaitable[None]] | None = None
         self._killswitch = KillSwitch(
             clock,
@@ -117,6 +122,14 @@ class RiskEngine(_EngineSteps):
     def set_reputation(self, book: ReputationBook | None) -> None:
         """Attach (or detach) the book; a rebuilt book takes effect at once."""
         self._reputation = book
+
+    @property
+    def creator_screen(self) -> CreatorScreen | None:
+        """Attached forensics screen; while set, a BUY needs a fresh PASS."""
+        return self._creator_screen
+
+    def set_creator_screen(self, screen: CreatorScreen | None) -> None:
+        self._creator_screen = screen
 
     def set_observe_only(self, seats: frozenset[str]) -> None:
         """Mirror the supervisor latch set (paper-engine.md 6.4, plan 04-08).
@@ -397,8 +410,14 @@ class RiskEngine(_EngineSteps):
             f"|{','.join(sorted(self._breakers.open_breakers()))}"
             f"|{','.join(sorted(self._breakers.half_open_breakers()))}"
             f"|{seat or ''}|{creator or ''}|{exit_reason or ''}|{int(observe_only)}"
-            f"|{strategy_id or ''}"
+            f"|{strategy_id or ''}|{self._screen_refusal(order) or ''}"
         )
+
+    def _screen_refusal(self, order: OrderRequest) -> str | None:
+        """Creator-screen refusal for a BUY; also keys the cache, since verdicts age."""
+        if self._creator_screen is None or order.side.value != "buy":
+            return None
+        return self._creator_screen.refusal(order.mint, self._clock.now())
 
     def _new_ctx(
         self,

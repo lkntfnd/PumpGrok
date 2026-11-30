@@ -38,6 +38,7 @@ from pumpgrok.ledger.store import LedgerStore
 from pumpgrok.replay.clock import WallClock
 from pumpgrok.replay.rng import make_rng
 from pumpgrok.risk.alert_channel import build_alert_channel
+from pumpgrok.risk.creator_screen import CreatorScreen, ScreeningProvider
 from pumpgrok.risk.engine import RiskEngine
 from pumpgrok.risk.killswitch import InflightBarrier, killswitch_file
 from pumpgrok.tools.desk._memory import MemoryBank
@@ -434,6 +435,25 @@ def build_operator_registry(
         flatten_hook_for(store, adapter.inflight_barrier, adapter.close_position)
     )
     bank = MemoryBank(data_dir / "memory.jsonl")
+    # Forensics reads the live chain, so replay never uses it (determinism)
+    runner = (
+        None
+        if replay is not None
+        else build_forensics_runner(
+            settings.forensics,
+            fallback_endpoints=settings.rpc.endpoints,
+            fallback_key=settings.rpc.api_key,
+            client=client,
+            clock=active_clock,
+            rng=make_rng(active_seed),
+        )
+    )
+    forensics: ForensicsProvider | None = None
+    if runner is not None:
+        # Enabled forensics gates every BUY: score_report records the verdict the engine reads
+        screen = CreatorScreen()
+        engine.set_creator_screen(screen)
+        forensics = ScreeningProvider(runner, screen, active_clock)
 
     register_read_tools(reg, rpc)
     _register_trading(
@@ -444,17 +464,7 @@ def build_operator_registry(
         thresholds=settings.safety.thresholds,
         store=store,
         clock=active_clock,
-        # Forensics reads the live chain, so replay never uses it (determinism)
-        forensics=None
-        if replay is not None
-        else build_forensics_runner(
-            settings.forensics,
-            fallback_endpoints=settings.rpc.endpoints,
-            fallback_key=settings.rpc.api_key,
-            client=client,
-            clock=active_clock,
-            rng=make_rng(active_seed),
-        ),
+        forensics=forensics,
     )
     _register_ledger_and_risk(
         reg,
