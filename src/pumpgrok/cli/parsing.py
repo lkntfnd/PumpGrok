@@ -269,6 +269,11 @@ def _add_tail(verbs: _VerbsAction, mode_option: _Parser) -> None:
         action="store_true",
         help="run exactly one paper cycle and exit",
     )
+    live_serve.add_argument(
+        "--trade",
+        action="store_true",
+        help="paper-trade new launches: screen each dev, buy and exit on the live feed",
+    )
     live_confirm = live_cmd.add_parser("confirm", help="record a human live-gate confirmation")
     live_confirm.add_argument("--by", required=True, help="confirming human (human:<name>)")
     live_confirm.add_argument("--notional-cap", required=True, help="cap SOL, 0 < cap <= 1")
