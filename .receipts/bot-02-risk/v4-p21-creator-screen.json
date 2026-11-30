@@ -1,0 +1,147 @@
+{
+  "task_id": "v4-p21-creator-screen",
+  "bot": "bot-02-risk",
+  "branch": "bot-02-risk/creator-screen",
+  "phase": "v5-forensics",
+  "plan": "HANDOFF open item 1, first unit: put the forensics verdict on the BUY decision path. One seat, one PR, based on origin/main at e8e1b99.",
+  "purpose": "Seat receipt for the creator screen: RiskEngine.check refuses a BUY unless dev-wallet forensics returned a fresh PASS for the mint. The executor does not write approved_by.",
+  "status": "awaiting owner review. approved_by is intentionally absent; the executor never writes it.",
+  "commits": [
+    {
+      "sha": "4676d9b",
+      "task": "Refuse a BUY without a fresh PASS from dev-wallet forensics",
+      "files": [
+        "src/pumpgrok/risk/creator_screen.py",
+        "src/pumpgrok/risk/engine/core.py",
+        "src/pumpgrok/risk/engine/steps.py",
+        "src/pumpgrok/tools/__init__.py",
+        "tests/risk/test_creator_screen.py",
+        "tests/ledger/test_event_source_literal_sites.py"
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -o addopts='' tests/risk/test_creator_screen.py",
+      "exit_code": 0,
+      "output_tail": "14 passed in 0.72s"
+    },
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -o addopts='' tests/risk tests/ledger/test_event_source_literal_sites.py tests/tools/safety tests/reporting",
+      "exit_code": 0,
+      "output_tail": "494 passed in 4.22s"
+    },
+    {
+      "cmd": "sed 's/raise _Fail(\"creator_screen\", screened)/pass/' steps.py (temporary), then pytest tests/risk/test_creator_screen.py, then restore",
+      "exit_code": 1,
+      "output_tail": "FAILED test_a_kill_after_a_pass_is_not_served_from_the_decision_cache / FAILED test_enabled_forensics_gates_buys_at_the_composition_root (and the other refusal cases)"
+    },
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -q (full suite, inside the Claude Code sandbox)",
+      "exit_code": 1,
+      "output_tail": "38 FAILED: socket bind PermissionError (tests/hosted, serve, health, doctor probes), uv cache 'Operation not permitted' (tests/docs, test_scheduler), ModuleNotFoundError yaml in hermes installer, and test_event_source_literal_sites (line pin, fixed in 4676d9b)"
+    },
+    {
+      "cmd": "same failing files rerun outside the sandbox: tests/cli/test_record.py tests/hosted tests/supervisor/{test_lifecycle,test_review_scheduler,test_scheduler,test_serve_mode}.py tests/test_doctor_probes.py tests/docs/test_verify_doc_commands_offline.py tests/desk/test_hermes_installer_enabled.py",
+      "exit_code": 1,
+      "output_tail": "only tests/desk/test_hermes_installer_enabled.py fails (9): the installer script runs the system python3, which has no pyyaml on this machine"
+    },
+    {
+      "cmd": ".venv/bin/python -m ruff check . && .venv/bin/python -m ruff format --check .",
+      "exit_code": 0,
+      "output_tail": "All checks passed! / 1616 files already formatted"
+    },
+    {
+      "cmd": ".venv/bin/python -m mypy src/",
+      "exit_code": 0,
+      "output_tail": "Success: no issues found in 369 source files"
+    },
+    {
+      "cmd": "python -P ci/gates/check_ownership.py --bot bot-02-risk --base origin/main",
+      "exit_code": 0,
+      "output_tail": "G-1 PASS — bot-02-risk: 6 file(s) within owned paths"
+    },
+    {
+      "cmd": "python -P ci/gates/check_secrets.py --base origin/main",
+      "exit_code": 0,
+      "output_tail": "G-3 PASS — 6 file(s) scanned, no secrets detected"
+    },
+    {
+      "cmd": "python -P ci/gates/check_contracts.py --base origin/main",
+      "exit_code": 0,
+      "output_tail": "G-4 PASS — no contract surfaces touched"
+    },
+    {
+      "cmd": "python -P ci/gates/check_desk_integrity.py --repo .",
+      "exit_code": 0,
+      "output_tail": "G-7 PASS — desk integrity: 10 rosters, 0 packs, 21 prompt files checked"
+    },
+    {
+      "cmd": "./scripts/check.sh",
+      "exit_code": 0,
+      "output_tail": "ok: 35 skills, 10 agents, 631 markdown files checked / PumpGrok repository structure looks healthy."
+    },
+    {
+      "cmd": "pumpgrok run --mode live --once",
+      "exit_code": 3,
+      "output_tail": "live start refused (exit 3); the paper-only invariant holds"
+    }
+  ],
+  "claims": [
+    {
+      "claim": "With a screen attached, a BUY with no verdict, a KILL, LOW_TRUST, BLIND or unavailable verdict, or a PASS older than 120 s is refused with reason creator_screen; a fresh PASS is not refused by the screen.",
+      "evidence_command_index": 0
+    },
+    {
+      "claim": "A KILL recorded after a cached PASS is not served from the decision cache, because the screen refusal is part of the cache key.",
+      "evidence_command_index": 0
+    },
+    {
+      "claim": "Sells never consult the screen, so exits and flatten stay available.",
+      "evidence_command_index": 0
+    },
+    {
+      "claim": "build_operator_registry attaches the screen exactly when forensics is enabled, and the forensics provider given to score_report records each verdict into it.",
+      "evidence_command_index": 0
+    },
+    {
+      "claim": "The tests fail when the refusal is removed, so they exercise the gate rather than pass vacuously.",
+      "evidence_command_index": 2,
+      "expects_failure": true
+    },
+    {
+      "claim": "Risk, ledger literal-site, forensics and reporting suites pass on the branch head.",
+      "evidence_command_index": 1
+    },
+    {
+      "claim": "No failure in the full suite comes from this change; the remaining failures are the sandbox and a missing system pyyaml.",
+      "evidence_command_index": 4,
+      "expects_failure": true
+    },
+    {
+      "claim": "Lint, format and strict typing pass.",
+      "evidence_command_index": 6
+    },
+    {
+      "claim": "Only bot-02-risk paths changed, no secret and no contract surface is touched.",
+      "evidence_command_index": 7
+    },
+    {
+      "claim": "Live mode is still refused with exit 3.",
+      "evidence_command_index": 12,
+      "expects_failure": true
+    }
+  ],
+  "deviations": [
+    "HANDOFF item 1 named risk/entry_checks.py as the hook. EntryChecks and EntryHook.check_place(entry_checks=...) have no production caller (only tests call them), so the gate sits in RiskEngine.check, which every paper BUY passes at ACCEPTED and again at CONFIRMING.",
+    "The screen is in memory per process. In the long-running desk process score_report and the BUY share it. A one-shot CLI buy in a separate process finds no verdict and is refused while forensics is enabled (fail closed).",
+    "The tests/ledger line pin for steps.py moves from 287 to 294 because seven lines were added above that site; the pinned literal is unchanged."
+  ],
+  "unverified": [
+    "No live RPC or Helius call was made; tests use a stub runner.",
+    "The live-data paper path (run --record, feed_loop) only records ticks and places no orders, so this gate is not yet exercised on live data. A prefetch that runs forensics per new mint before a strategy BUY belongs with the live trading loop, which does not exist yet.",
+    "tests/desk/test_hermes_installer_enabled.py could not pass on this machine (system python3 lacks pyyaml); it does not touch the changed files.",
+    "CI on the fork was not observed for this branch."
+  ],
+  "rollback_plan": "Before merge: close the pull request. After merge: revert the merge commit on main through a new pull request (git revert -m 1 <merge-sha>). The screen is in memory only: no ledger rows, files or settings are written, so a revert needs no data migration. With forensics disabled (the default) the engine attaches no screen and behaves as before. Expected recovery time: about 10 minutes."
+}
