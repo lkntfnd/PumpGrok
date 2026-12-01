@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from pumpgrok.tools.onchain.curve_layout import CurveDecodeError, decode_curve_account
 from pumpgrok.tools.onchain.pump_events import TradeEvent, decode_program_data
 
 FIXTURE = json.loads(
@@ -74,3 +75,34 @@ def test_a_curve_quoted_in_another_token_reports_zero_sol_reserves(
     assert event.real_sol_reserves == 0
     assert event.sol_amount == 0
     assert event.virtual_token_reserves > 0
+
+
+@pytest.mark.parametrize("sample", FIXTURE["matches"], ids=lambda s: s["mint"][:8])
+def test_the_curve_decoder_reads_a_206_byte_sol_account_like_the_event(
+    sample: dict[str, Any],
+) -> None:
+    event = _trade(sample["event_payload_b64"])
+    raw = base64.b64decode(sample["account_b64"])
+    assert len(raw) == 206
+    state = decode_curve_account(raw)
+    assert (
+        state.virtual_token_reserves_units,
+        state.virtual_sol_reserves_lamports,
+        state.real_token_reserves_units,
+        state.real_sol_reserves_lamports,
+    ) == (
+        event.virtual_token_reserves,
+        event.virtual_sol_reserves,
+        event.real_token_reserves,
+        event.real_sol_reserves,
+    )
+
+
+@pytest.mark.parametrize("sample", FIXTURE["non_sol_accounts"], ids=lambda s: s["mint"][:8])
+def test_the_curve_decoder_refuses_a_curve_quoted_in_another_token(
+    sample: dict[str, Any],
+) -> None:
+    raw = base64.b64decode(sample["account_b64"])
+    assert len(raw) == 206
+    with pytest.raises(CurveDecodeError, match="other than SOL"):
+        decode_curve_account(raw)

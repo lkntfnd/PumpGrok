@@ -14,6 +14,7 @@ from pumpgrok.tools.onchain import curve_layout
 from pumpgrok.tools.onchain.curve_layout import (
     CURVE_ACCOUNT_SIZE,
     CURVE_ACCOUNT_SIZE_166,
+    CURVE_ACCOUNT_SIZE_206,
     CurveDecodeError,
     curve_price_sol_per_token,
     decode_curve_account,
@@ -30,6 +31,7 @@ SUPPLY = 1_000_000_000_000_000
 def test_sizes_pinned() -> None:
     assert CURVE_ACCOUNT_SIZE == 49
     assert CURVE_ACCOUNT_SIZE_166 == 166
+    assert CURVE_ACCOUNT_SIZE_206 == 206
 
 
 def test_49_byte_round_trip_token_first() -> None:
@@ -174,3 +176,36 @@ def test_fixture_encoder_preserves_legacy_economic_values() -> None:
 def test_token_first_49_layout_status_is_verified_by_human_review() -> None:
     assert curve_layout.LAYOUT_STATUS == "VERIFIED"
     assert curve_layout.LAYOUT_REVIEWED_BY == "human:Ove"
+
+
+def test_206_byte_sol_account_decodes_its_head() -> None:
+    raw = encode_curve_fixture(
+        virtual_sol_reserves_lamports=VSOL,
+        virtual_token_reserves_units=VTOK,
+        real_sol_reserves_lamports=RSOL,
+        real_token_reserves_units=RTOK,
+        total_supply_units=SUPPLY,
+        complete=False,
+        size=CURVE_ACCOUNT_SIZE_206,
+    )
+    assert len(raw) == 206
+    state = decode_curve_account(raw)
+    assert (state.virtual_sol_reserves_lamports, state.virtual_token_reserves_units) == (
+        VSOL,
+        VTOK,
+    )
+
+
+def test_206_byte_account_with_a_quote_mint_is_refused() -> None:
+    raw = encode_curve_fixture(
+        virtual_sol_reserves_lamports=VSOL,
+        virtual_token_reserves_units=VTOK,
+        real_sol_reserves_lamports=RSOL,
+        real_token_reserves_units=RTOK,
+        total_supply_units=SUPPLY,
+        complete=False,
+        size=CURVE_ACCOUNT_SIZE_206,
+        quote_mint=b"\x01" + bytes(31),
+    )
+    with pytest.raises(CurveDecodeError, match="other than SOL"):
+        decode_curve_account(raw)

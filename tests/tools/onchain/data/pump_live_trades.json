@@ -1,7 +1,7 @@
 {
  "captured_at": "2026-12-01T20:34:55.574663Z",
  "source": "mainnet-beta via scripts/probe_pump_events.py",
- "note": "Each match sample: the newest signature on curve_account emitted event_payload_b64, so the account bytes equal the trade's post-state. Transaction signatures are left out (they scan as base58 keys).",
+ "note": "Each match sample: the newest signature on curve_account emitted event_payload_b64, so the account bytes equal the trade's post-state. Transaction signatures are left out (they scan as base58 keys). non_sol_accounts: curve accounts quoted in USDC and in another token, read 2026-12-02.",
  "matches": [
   {
    "mint": "ApTdU7pAdHAS7Nrig3qidstfKjtGcHx13dLWnWJrpump",
@@ -61,6 +61,18 @@
   {
    "mint": "8MU49nuadBH9KWvS9cjH4GpKZsVbkfcR1XrGycXjpump",
    "event_payload_b64": "vdt/007mYe5tQAPdyXYMhV4bFDR6jCL4336OOxYryVHOgVpdHHk37wAAAAAAAAAAU1TrVp4bAAAA2EAZFbaTs9+YeV9CKBGSnQqvrsZDG+xtwvpyjQfGXHMHKw9rAAAAAAAAAAAAAAAAZ/gubTO9AwAAAAAAAAAAAGdgHCGivgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABfAAAAAAAAACAimwAAAAAA2EAZFbaTs9+YeV9CKBGSnQqvrsZDG+xtwvpyjQfGXHOCAAAAAAAAAKVJ1AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAHNlbGwAAAAAAAAAAAAAAAAAAAAAAIgTAAAAAAAAEJFNAAAAAAAAAAAAeOF/+c+e8osV49WDJ0Hs54BOB9XJf0LvM+1fBZx0kl8J0sk/AAAAAMMr/GIIAAAABaMcKQAAAAAAAAAAAAAAAAAAAAAAAAAApUnUAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  }
+ ],
+ "non_sol_accounts": [
+  {
+   "mint": "GCiAq7Z6fdLjmzNeqz2bjPiWaBHZVmAxGMyiKM7Kpump",
+   "curve_account": "9q7fHFWUztmH7HeMQcrcoEXHdSEKyVkB9wuwJedwswuX",
+   "account_b64": "F7f4N2DYrGCgHJsxpzgDAF4VTwAAAAAAoISI5RU6AgACAAAAAAAAAACAxqR+jQMAAOaUrkhhI9ueuEONuQ178lvhozyjyXOP62b/S0bCP+5kAQDG+nrzvtutOj1l82qryXQxsbvkwtL24OR8pgIDRS9dYQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAC50v8AAAAAAAAAAAAAAAAAAAAAAAAAALQ1YxwAAAAA5pSuSGEj2564Q425DXvyW+GjPKPJc4/rZv9LRsI/7mQ="
+  },
+  {
+   "mint": "FfKThWKS67rWe3AKUdmePfTHAFbqiRgA5dhyJnu2pump",
+   "curve_account": "9J9L6eapxHNCUL5nxWe6G6UcarnQDA92DiEh6E4VfHFA",
+   "account_b64": "F7f4N2DYrGAAENhH488DAOaPwwEAAAAAAHjF+1HRAgANAAAAAAAAAACAxqR+jQMAACGcKg22srz+ag5GMBNk6mxSecF09/1nl+Ybdq1y9HtsAACLN/tDZoX7+VeOY62b0IsiBKFcLPHZ9a502Ba/x7C9L2QAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAANmPwwEAAAAAAAAAAAAAAAAAAAAAAAAAACi1YxwAAAAAIZwqDbayvP5qDkYwE2TqbFJ5wXT3/WeX5ht2rXL0e2w="
   }
  ]
 }
