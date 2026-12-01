@@ -202,7 +202,13 @@ class LiveDesk:
         self._ticket_day = ""
         self._entries_halted = False
         self._ticket_seq = 0
-        self.stats: dict[str, int] = {"frames": 0, "malformed": 0, "truncated": 0, "events": 0}
+        self.stats: dict[str, int] = {
+            "frames": 0,
+            "malformed": 0,
+            "truncated": 0,
+            "events": 0,
+            "non_sol_quote": 0,
+        }
         self.supervisor = Supervisor(
             store=root.store,
             clock=clock,
@@ -285,20 +291,7 @@ class LiveDesk:
                 )
             )
         if isinstance(event, TradeEvent):
-            launch = self.book.trade(
-                event.mint,
-                user=event.user,
-                is_buy=event.is_buy,
-                s_lamports=event.virtual_sol_reserves,
-                t_units=event.virtual_token_reserves,
-                real_sol_lamports=event.real_sol_reserves,
-                at=now,
-            )
-            if launch is None:
-                return 0
-            if event.virtual_sol_reserves > 0 and event.virtual_token_reserves > 0:
-                self._observe(launch)
-            return 1
+            return self._apply_trade(event, now)
         if isinstance(event, CompleteEvent):
             launch = self.book.complete(event.mint)
             if launch is None:
@@ -306,6 +299,30 @@ class LiveDesk:
             self._observe(launch)
             return 1
         return 0
+
+    def _apply_trade(self, event: TradeEvent, now: float) -> int:
+        if event.virtual_sol_reserves == 0:
+            # A curve quoted in another token reports zero SOL reserves; it has no
+            # SOL price, so an unbought launch leaves the book.
+            held = self.book.get(event.mint)
+            if held is not None and held.stage is not Stage.BOUGHT:
+                self.book.drop(event.mint)
+                self.stats["non_sol_quote"] += 1
+            return 0
+        launch = self.book.trade(
+            event.mint,
+            user=event.user,
+            is_buy=event.is_buy,
+            s_lamports=event.virtual_sol_reserves,
+            t_units=event.virtual_token_reserves,
+            real_sol_lamports=event.real_sol_reserves,
+            at=now,
+        )
+        if launch is None:
+            return 0
+        if event.virtual_token_reserves > 0:
+            self._observe(launch)
+        return 1
 
     def _observe(self, launch: Launch) -> None:
         if launch.s_lamports <= 0 or launch.t_units <= 0:

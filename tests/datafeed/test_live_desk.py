@@ -17,9 +17,6 @@ from pumpgrok.datafeed.live_desk import DeskConfig, LiveDesk, LiveDeskError, Sco
 from pumpgrok.datafeed.logs import PUMP_PROGRAM_ID
 from pumpgrok.datafeed.price import LivePriceSource
 from pumpgrok.events.sources import SourceSupervisor
-from pumpgrok.execution import entry_hook
-from pumpgrok.execution.paper_adapter import buy as paper_buy
-from pumpgrok.execution.paper_adapter import confirm_stages as paper_confirm
 from pumpgrok.ledger.autonomy import autonomy_rows
 from pumpgrok.ledger.store import LedgerStore
 from pumpgrok.replay.clock import FixtureClock, format_ts_utc
@@ -27,6 +24,7 @@ from pumpgrok.replay.rng import make_rng
 from pumpgrok.risk.creator_screen import ScreenEntry
 from pumpgrok.supervisor.seat_task import SeatContext
 from pumpgrok.tools import OperatorRoot, compose_operator_root, ensure_paper_genesis
+from pumpgrok.tools.onchain import pump_events
 from pumpgrok.tools.onchain.pump_events import _base58
 from pumpgrok.tools.safety.score_report import SCORE_SPEC
 
@@ -219,7 +217,7 @@ def test_a_screened_launch_reaches_the_paper_adapter_which_refuses_unverified_pr
             "results": {MINT: "rejected:data_unavailable"},
         }
         [rejected] = _rows(desk, "OrderRejected")
-        assert rejected["payload"]["detail"].startswith("curve layout rpc reads are ASSUMED")
+        assert rejected["payload"]["detail"].startswith("rpc entry price is not admitted")
         assert _rows(desk, "PositionOpened") == []
         assert len(desk.book) == 0
     finally:
@@ -386,9 +384,9 @@ async def _broken(*frames: dict[str, object]) -> AsyncIterator[dict[str, object]
 
 
 def _admit_live_prices(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Test-only: open the paper adapter's live-price gate to exercise fills and exits."""
-    for module in (paper_buy, paper_confirm, entry_hook):
-        monkeypatch.setattr(module, "rpc_curve_price_allowed", lambda **_kw: True)
+    """Test-only: simulate a human-reviewed event decoder, which opens the real price gate."""
+    monkeypatch.setattr(pump_events, "EVENT_DECODE_REVIEWED_BY", "human:test")
+    monkeypatch.setattr(pump_events, "EVENT_DECODE_STATUS", "VERIFIED")
 
 
 async def _seat(desk: LiveDesk, seat: str) -> Mapping[str, Any] | None:
@@ -453,6 +451,33 @@ def test_a_launch_evicted_before_its_buy_is_skipped(
         desk.book.drop(MINT)
 
         assert asyncio.run(desk._buy_one(MINT)) == "skipped:left_book"
+        assert _rows(desk, "OrderRejected") == []
+    finally:
+        asyncio.run(desk.close())
+        desk.root.store.close()
+
+
+def test_a_curve_quoted_in_another_token_leaves_the_book_unpriced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _admit_live_prices(monkeypatch)
+    desk, screener, clock = _desk(tmp_path, monkeypatch)
+    try:
+        desk.apply_frame(_frame(_create(30_000_000_000, 1_073_000_000_000_000), sig="create"))
+        for i, buyer in enumerate(BUYERS):
+            clock.advance_to(START + 10 * (i + 1))
+            desk.apply_frame(
+                _frame(_trade(buyer, is_buy=True, vsol=0, vtok=10**15 - i), sig=f"q{i}")
+            )
+        clock.advance_to(START + 130)
+
+        result = asyncio.run(_one_pass(desk))
+
+        assert len(desk.book) == 0
+        assert desk.stats["non_sol_quote"] == 1
+        assert asyncio.run(desk.prices.curve(MINT)) is None
+        assert screener is not None and screener.screened == []
+        assert result["bot-04-sniper"] == {"orders": 0, "results": {}}
         assert _rows(desk, "OrderRejected") == []
     finally:
         asyncio.run(desk.close())
