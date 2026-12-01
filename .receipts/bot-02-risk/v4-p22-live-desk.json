@@ -5,7 +5,8 @@
   "phase": "v5-forensics",
   "plan": "HANDOFF open item 1, second unit: a live-data paper loop that screens every new launch's dev before any BUY. Stacked on bot-04-sniper/live-entry-binding, which stacks on bot-05-rug/event-decoder-review and bot-02-risk/creator-screen (PR #7).",
   "purpose": "Seat receipt for the live-data paper desk behind `pumpgrok live serve --trade`: logs feed, launch book, rug-seat screening with dev-wallet forensics, sniper and exit seats through granted exec.place, every BUY still gated by the risk engine's creator screen.",
-  "status": "awaiting owner review; approved_by is left for the owner.",
+  "status": "signed by the owner's instruction in chat",
+  "approved_by": "human:lkntfnd (owner instruction in chat 2026-12-02: \"Sign them for me\"; written by Claude on the owner's behalf, not an independent review)",
   "commits": [
     {
       "sha": "a030c53",
