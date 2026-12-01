@@ -1,4 +1,9 @@
-"""Offline by default: every test runs with outbound HTTP and websocket connects blocked.
+"""Offline and unreviewed by default.
+
+Every test runs with outbound HTTP and websocket connects blocked, and with the pump event
+decoder unreviewed, so no test depends on the owner's sign-off in
+``pump_events.EVENT_DECODE_REVIEWED_BY``. A test that needs live prices admitted sets the
+reviewer itself.
 
 Patches the class-specific transport methods, so `httpx.MockTransport` (a different
 class) still serves recorded responses. Websocket connects are blocked at both the
@@ -18,6 +23,7 @@ import pumpgrok.engine.monitor
 from harness import NetworkBlocked
 from pumpgrok.core.manifests import EXPECTED_SEAT_IDS, roster_tool_names
 from pumpgrok.ledger import operator_choices as oc
+from pumpgrok.tools.onchain import pump_events
 
 _MESSAGE = "outbound network is blocked in tests; use httpx.MockTransport"
 
@@ -37,6 +43,12 @@ def _block_network(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(websockets.asyncio.client, "connect", _blocked_sync)
     monkeypatch.setattr(websockets, "connect", _blocked_sync)
     monkeypatch.setattr(pumpgrok.engine.monitor, "connect", _blocked_sync)
+
+
+@pytest.fixture(autouse=True)
+def _unreviewed_event_decoder(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pump_events, "EVENT_DECODE_REVIEWED_BY", None)
+    monkeypatch.setattr(pump_events, "EVENT_DECODE_STATUS", "ASSUMED")
 
 
 @pytest.fixture
