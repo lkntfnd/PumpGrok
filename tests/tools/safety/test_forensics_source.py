@@ -303,3 +303,39 @@ async def test_early_buyers_skipped_when_launch_is_outside_the_window() -> None:
     assert any("launch" in n for n in ev.notes)
     report = evaluate(ev, flagged=frozenset())
     assert "BUNDLED_LAUNCH" not in {f.code for f in report.findings}
+
+
+class _VersionedChain(Chain):
+    """Mainnet behaviour: a version 1 transaction errors unless the request allows version 1."""
+
+    def __init__(self, v1: set[str]) -> None:
+        super().__init__()
+        self.v1 = v1
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if body["method"] == "getTransaction" and body["params"][0] in self.v1:
+            allowed = body["params"][1].get("maxSupportedTransactionVersion")
+            if allowed is None or allowed < 1:
+                error = {
+                    "code": -32015,
+                    "message": "Transaction version (1) is not supported by the requesting client",
+                }
+                return httpx.Response(
+                    200, json={"jsonrpc": "2.0", "id": body["id"], "error": error}
+                )
+        return super().handle(request)
+
+
+async def test_version_1_transactions_are_read() -> None:
+    world = _rug_world()
+    chain = _VersionedChain(v1=set(world.txs))
+    chain.sigs, chain.txs, chain.curves, chain.balances = (
+        world.sigs,
+        world.txs,
+        world.curves,
+        world.balances,
+    )
+    ev = await gather_evidence(MINT, DEV, StandardRpcSource(_rpc(chain)), now=T0 + 60)
+    assert ev.history_complete
+    assert [r.mint for r in ev.prior_launches] == [OLD_MINT]

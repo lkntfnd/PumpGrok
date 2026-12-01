@@ -246,7 +246,7 @@ async def run_large_transfers(inp: LargeTransfersIn, rpc: RpcClient) -> dict[str
                     "getTransaction",
                     [
                         entry["signature"],
-                        {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 0},
+                        {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 1},
                     ],
                 )
             except RpcError:
