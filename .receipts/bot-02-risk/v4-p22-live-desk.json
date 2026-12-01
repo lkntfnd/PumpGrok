@@ -1,0 +1,246 @@
+{
+  "task_id": "v4-p22-live-desk",
+  "bot": "bot-02-risk",
+  "branch": "bot-02-risk/live-desk",
+  "phase": "v5-forensics",
+  "plan": "HANDOFF open item 1, second unit: a live-data paper loop that screens every new launch's dev before any BUY. Stacked on bot-04-sniper/live-entry-binding, which stacks on bot-05-rug/event-decoder-review and bot-02-risk/creator-screen (PR #7).",
+  "purpose": "Seat receipt for the live-data paper desk behind `pumpgrok live serve --trade`: logs feed, launch book, rug-seat screening with dev-wallet forensics, sniper and exit seats through granted exec.place, every BUY still gated by the risk engine's creator screen.",
+  "status": "signed by the owner's instruction in chat",
+  "approved_by": "human:lkntfnd (owner instruction in chat 2026-12-02: \"Sign them for me\"; written by Claude on the owner's behalf, not an independent review)",
+  "commits": [
+    {
+      "sha": "a030c53",
+      "task": "Expose the operator root; send the logs subscription on the websocket",
+      "files": [
+        "src/pumpgrok/tools/__init__.py",
+        "src/pumpgrok/datafeed/transport.py"
+      ]
+    },
+    {
+      "sha": "f32283a",
+      "task": "Live-data paper desk behind live serve --trade",
+      "files": [
+        "src/pumpgrok/datafeed/launches.py",
+        "src/pumpgrok/datafeed/live_desk.py",
+        "src/pumpgrok/datafeed/live_serve.py",
+        "src/pumpgrok/cli/parsing.py",
+        "src/pumpgrok/cli/verbs_ops.py",
+        "tests/datafeed/test_launches.py",
+        "tests/datafeed/test_live_desk.py"
+      ]
+    },
+    {
+      "sha": "299640f",
+      "task": "Refuse a forensics-off desk before writing the ledger",
+      "files": [
+        "src/pumpgrok/datafeed/live_desk.py",
+        "src/pumpgrok/datafeed/live_serve.py"
+      ]
+    },
+    {
+      "sha": "aa27d74",
+      "task": "Review findings: reseed, eviction recheck, tickets, lifecycle, builder signature",
+      "files": [
+        "src/pumpgrok/datafeed/live_desk.py",
+        "src/pumpgrok/datafeed/live_serve.py",
+        "src/pumpgrok/tools/__init__.py",
+        "tests/datafeed/test_live_desk.py"
+      ]
+    },
+    {
+      "sha": "ec8e7ac",
+      "task": "Drop curves quoted in another token; fill through the reviewed gate in tests",
+      "files": [
+        "src/pumpgrok/datafeed/live_desk.py",
+        "tests/datafeed/test_live_desk.py"
+      ]
+    },
+    {
+      "sha": "1928f6c",
+      "task": "Keep a screened launch ready until a fresh price; log sniper outcomes",
+      "files": [
+        "src/pumpgrok/datafeed/live_desk.py",
+        "src/pumpgrok/datafeed/live_serve.py",
+        "tests/datafeed/test_live_desk.py"
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -o addopts='' tests/datafeed/test_launches.py tests/datafeed/test_live_desk.py",
+      "exit_code": 0,
+      "output_tail": "19 passed in 1.13s"
+    },
+    {
+      "cmd": "sed: replace `refusal = self._screen.refusal(...)` with `refusal = None` in live_desk.py (temporary), pytest tests/datafeed/test_live_desk.py, then restore",
+      "exit_code": 1,
+      "output_tail": "FAILED test_a_dev_killed_by_forensics_is_never_bought; 1 failed, 7 passed"
+    },
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -o addopts='' tests/integrity/test_rng_roots.py tests/risk/test_creator_screen.py tests/onboarding",
+      "exit_code": 0,
+      "output_tail": "173 passed in 23.10s"
+    },
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -q (full suite, outside the Claude Code sandbox)",
+      "exit_code": 1,
+      "output_tail": "9 failed, 4683 passed, 3 skipped in 345.20s; all 9 in tests/desk/test_hermes_installer_enabled.py (system python3 lacks pyyaml)"
+    },
+    {
+      "cmd": ".venv/bin/python -m ruff check . && .venv/bin/python -m ruff format --check .",
+      "exit_code": 0,
+      "output_tail": "1621 files already formatted"
+    },
+    {
+      "cmd": ".venv/bin/python -m mypy src/",
+      "exit_code": 0,
+      "output_tail": "Success: no issues found in 372 source files"
+    },
+    {
+      "cmd": "python -P ci/gates/check_ownership.py --bot bot-02-risk --base origin/main",
+      "exit_code": 0,
+      "output_tail": "G-1 PASS \u2014 bot-02-risk: 15 file(s) within owned paths"
+    },
+    {
+      "cmd": "python -P ci/gates/check_secrets.py --base origin/main",
+      "exit_code": 0,
+      "output_tail": "G-3 PASS \u2014 15 file(s) scanned, no secrets detected"
+    },
+    {
+      "cmd": "python -P ci/gates/check_contracts.py --base origin/main",
+      "exit_code": 0,
+      "output_tail": "G-4 PASS \u2014 no contract surfaces touched"
+    },
+    {
+      "cmd": "python -P ci/gates/check_desk_integrity.py --repo .",
+      "exit_code": 0,
+      "output_tail": "G-7 PASS \u2014 desk integrity: 10 rosters, 0 packs, 21 prompt files checked"
+    },
+    {
+      "cmd": "./scripts/check.sh",
+      "exit_code": 0,
+      "output_tail": "exit 0"
+    },
+    {
+      "cmd": "pumpgrok live serve --rpc https://api.mainnet-beta.solana.com --trade (scratch dir, forensics off)",
+      "exit_code": 1,
+      "output_tail": "live serve --trade refused: dev-wallet forensics is off; set PUMPGROK_FORENSICS__ENABLED=true and PUMPGROK_FORENSICS__HELIUS_API_KEY so every BUY is screened"
+    },
+    {
+      "cmd": "pumpgrok live serve --rpc https://api.mainnet-beta.solana.com --trade (scratch dir, forensics on with a placeholder key, no operator grants)",
+      "exit_code": 1,
+      "output_tail": "live serve --trade refused: bot-04-sniper has no grant for exec.place: run `pumpgrok onboarding access --seat bot-04-sniper --tool exec.place --allow`"
+    },
+    {
+      "cmd": "read-only smoke: logs_socket(wss://api.mainnet-beta.solana.com) into LiveDesk.apply_frame for 40 s, fake screener",
+      "exit_code": 0,
+      "output_tail": "stats frames=5685 malformed=1 events=18; 3 launches booked with creator, buyers and real SOL; filter reason too_young for all 3"
+    },
+    {
+      "cmd": "read-only probe: decoded TradeEvent reserves vs getAccountInfo of the curve from CreateEvent.bonding_curve, 25 samples",
+      "exit_code": 0,
+      "output_tail": "checked 25 matched 1; account reserve product does not match the curve constant in sampled rows (superseded: this probe read accounts after later trades had landed; the race-checked probe in bot-05-rug/event-decoder-review matched 48 of 48 SOL curves)"
+    },
+    {
+      "cmd": "read-only probe: PumpPortal subscribeTokenTrade without an API key",
+      "exit_code": 0,
+      "output_tail": "'subscribeTokenTrade' ... only available when connecting with an API key funded with at least 0.02 SOL."
+    },
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -o addopts='' -q tests/datafeed tests/execution tests/tools/onchain tests/risk tests/integrity",
+      "exit_code": 0,
+      "output_tail": "913 passed in 7.36s"
+    },
+    {
+      "cmd": "sed: disable the zero-SOL-reserve drop in LiveDesk._apply_trade (temporary), pytest tests/datafeed/test_live_desk.py, then restore",
+      "exit_code": 1,
+      "output_tail": "1 failed, 11 passed in 1.06s"
+    },
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -o addopts='' -q (full suite on this branch, outside the Claude Code sandbox)",
+      "exit_code": 1,
+      "output_tail": "9 failed, 4715 passed, 3 skipped in 299.18s; all 9 in tests/desk/test_hermes_installer_enabled.py (system python3 lacks pyyaml)"
+    },
+    {
+      "cmd": "pumpgrok live serve --rpc https://api.mainnet-beta.solana.com --trade, 20 minutes, with bot-05-rug/curve-account-206",
+      "exit_code": 124,
+      "output_tail": "42 launches refused as forensics BLIND (creator history over the 300-signature cap); 5 forensics PASS; 0 orders; 13 socket reconnects"
+    },
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -o addopts='' -q tests/datafeed/test_live_desk.py",
+      "exit_code": 0,
+      "output_tail": "13 passed in 1.09s"
+    },
+    {
+      "cmd": "sed: drop the ready launch again when its price is fenced (temporary), same pytest, then restore",
+      "exit_code": 1,
+      "output_tail": "1 failed, 12 passed in 1.10s"
+    }
+  ],
+  "claims": [
+    {
+      "claim": "A launch the filter admits is screened once with its creator, and a forensics PASS lets the BUY reach the paper adapter through the sniper's granted exec.place.",
+      "evidence_command_index": 0
+    },
+    {
+      "claim": "A dev with a forensics KILL is dropped before any order: no OrderRejected or PositionOpened row is written.",
+      "evidence_command_index": 1,
+      "expects_failure": true
+    },
+    {
+      "claim": "With the paper price gate opened in the test only, a filled BUY stays bought and the exit seat sells it on the stop loss, then releases the launch.",
+      "evidence_command_index": 0
+    },
+    {
+      "claim": "A restarted desk reseeds open ledger positions as bought and continues the day's ticket numbering from the ledger.",
+      "evidence_command_index": 0
+    },
+    {
+      "claim": "The desk refuses to start with forensics off or without the seat grants, and names the fix.",
+      "evidence_command_index": 12,
+      "expects_failure": true
+    },
+    {
+      "claim": "build_operator_registry keeps its keyword signature and callers' behavior.",
+      "evidence_command_index": 2
+    },
+    {
+      "claim": "The real logs subscription delivers frames into the launch book on mainnet.",
+      "evidence_command_index": 13
+    },
+    {
+      "claim": "ruff, format and mypy --strict are clean; G-1, G-3, G-4 and G-7 pass.",
+      "evidence_command_index": 5
+    },
+    {
+      "claim": "With a simulated decoder review the desk fills a BUY and exits it through the real price gate, and it drops a launch whose curve is quoted in another token.",
+      "evidence_command_index": 16
+    },
+    {
+      "claim": "The non-SOL test fails when the zero-SOL-reserve drop is removed.",
+      "evidence_command_index": 17,
+      "expects_failure": true
+    },
+    {
+      "claim": "A ready launch whose price is fenced by a reconnect waits and fills on its next trade.",
+      "evidence_command_index": 20
+    },
+    {
+      "claim": "The waiting test fails when the launch is dropped instead.",
+      "evidence_command_index": 21,
+      "expects_failure": true
+    }
+  ],
+  "deviations": [
+    "Paper BUYs on live data stay refused (data_unavailable) until the owner sets pump_events.EVENT_DECODE_REVIEWED_BY (bot-05-rug/event-decoder-review). The branch ships it unset.",
+    "The feed uses Solana program logs, not PumpPortal trades: PumpPortal trade subscriptions need a funded API key."
+  ],
+  "unverified": [
+    "No run with forensics, Helius and operator grants enabled was made from this machine.",
+    "A held position loses its price after 300 s without trades or after a reconnect until its next trade; exit rules cannot fire in that window.",
+    "Truncated log frames are counted, not refetched with getTransaction.",
+    "tests/desk/test_hermes_installer_enabled.py fails on this machine (system python3 lacks pyyaml); it does not touch the changed files.",
+    "CI on the fork was not observed for this branch at receipt time."
+  ],
+  "rollback_plan": "Before merge: close the pull request. After merge: revert the merge commit on main through a new pull request (git revert -m 1 <merge-sha>). The desk runs only behind `live serve --trade`; without that flag nothing changes. Data implications: a desk run appends paper ledger rows (screening, OrderRejected, marks, and paper fills only if the price gate opens) to var/ledger.sqlite plus var/live-desk-cursor.sqlite; a revert leaves those rows, which are paper-only and need no migration. Expected recovery time: about 10 minutes."
+}

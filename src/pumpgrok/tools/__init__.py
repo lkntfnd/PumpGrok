@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import random
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -97,6 +98,8 @@ if TYPE_CHECKING:
 
 
 __all__ = [
+    "OperatorRoot",
+    "build_live_operator_root",
     "build_operator_registry",
     "build_production_operator_registry",
     "build_registry",
@@ -328,7 +331,54 @@ def ensure_paper_genesis(store: LedgerStore, budget: RiskBudget) -> None:
     store.set_meta("initial_equity_lamports", str(budget.paper_equity_lamports))
 
 
+@dataclass(frozen=True)
+class OperatorRoot:
+    """The composed operator catalog plus the ledger, risk engine and adapter behind it.
+
+    Operator verbs take only the registry, manifests and client. A long-running desk also
+    needs the stores the tools share: it marks positions and reads halts on the same objects.
+    """
+
+    registry: ToolRegistry
+    manifests: dict[str, BotManifest]
+    client: httpx.AsyncClient
+    store: LedgerStore
+    risk: RiskEngine
+    adapter: ExecutionAdapter
+
+
 def build_operator_registry(
+    *,
+    data_dir: Path,
+    repo_root: Path,
+    settings: Settings,
+    clock: Clock | None = None,
+    ledger_path: Path | None = None,
+    price_source: PriceSource | None = None,
+    replay: VerifiedReplay | None = None,
+    live_source: LivePriceSource | None = None,
+    p_drop: float = 0.0,
+    seed: int | None = None,
+    operator_gate: Callable[[str, str], bool] | None = None,
+) -> tuple[ToolRegistry, dict[str, BotManifest], httpx.AsyncClient]:
+    """Compose the operator registry; see :func:`compose_operator_root` for the arguments."""
+    root = compose_operator_root(
+        data_dir=data_dir,
+        repo_root=repo_root,
+        settings=settings,
+        clock=clock,
+        ledger_path=ledger_path,
+        price_source=price_source,
+        replay=replay,
+        live_source=live_source,
+        p_drop=p_drop,
+        seed=seed,
+        operator_gate=operator_gate,
+    )
+    return root.registry, root.manifests, root.client
+
+
+def compose_operator_root(
     *,
     data_dir: Path,
     repo_root: Path,
@@ -341,7 +391,7 @@ def build_operator_registry(
     p_drop: float = 0.0,  # CLI default: deterministic confirms; replay passes seeded curves
     seed: int | None = None,  # composition-root seed (INT-05); defaults to settings.replay.seed
     operator_gate: Callable[[str, str], bool] | None = None,  # ONB-04 gate; opt-in
-) -> tuple[ToolRegistry, dict[str, BotManifest], httpx.AsyncClient]:
+) -> OperatorRoot:
     """Compose the full 37-tool operator registry (TOOL-011, R63).
 
     Same wiring as the desk gateway and the least-privilege harness: every
@@ -360,8 +410,8 @@ def build_operator_registry(
     seeded curves with an explicit rate). ``seed`` is the explicit composition-root
     seed (INT-05, D-06): every ``make_rng`` stream below derives from it, never
     from the replay-module default seed.
-    Returns the registry,
-    the ten seat manifests, and the HTTP client the caller must close.
+    Returns the :class:`OperatorRoot`: the registry, the ten seat manifests, the HTTP
+    client the caller must close, and the store, risk engine and adapter the tools share.
     ``operator_gate`` is opt-in: ``None`` skips the operator grant check, as replay and the
     test harness require. Production callers use :func:`build_production_operator_registry`.
     """
@@ -486,7 +536,9 @@ def build_operator_registry(
         client=client,
     )
     manifests = load_bot_manifests(repo_root / "contracts" / "tool-rosters")
-    return reg, manifests, client
+    return OperatorRoot(
+        registry=reg, manifests=manifests, client=client, store=store, risk=engine, adapter=adapter
+    )
 
 
 def build_production_operator_registry(
@@ -499,3 +551,8 @@ def build_production_operator_registry(
     effect at once. Takes the keyword arguments of :func:`build_operator_registry`.
     """
     return build_operator_registry(operator_gate=OperatorGrants().allows, **kwargs)
+
+
+def build_live_operator_root(**kwargs: Any) -> OperatorRoot:
+    """The production operator root (operator gate on) for the live-data paper desk."""
+    return compose_operator_root(operator_gate=OperatorGrants().allows, **kwargs)

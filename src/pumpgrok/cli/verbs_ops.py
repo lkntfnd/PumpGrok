@@ -76,6 +76,10 @@ def _live_serve(args: argparse.Namespace, settings: Settings) -> int:
         transport = datafeed_transport.make_read_transport(endpoint)
     except ValueError as exc:
         raise UsageError("live serve --rpc endpoint is invalid") from exc
+    if getattr(args, "trade", False):
+        if args.once:
+            raise UsageError("live serve --trade runs until stopped; drop --once")
+        return _live_trade(endpoint, settings)
     return feed_loop.serve_once(
         endpoint=endpoint,
         transport=transport,
@@ -86,6 +90,25 @@ def _live_serve(args: argparse.Namespace, settings: Settings) -> int:
         once=bool(args.once),
         rng_seed=settings.replay.seed,
     )
+
+
+def _live_trade(endpoint: str, settings: Settings) -> int:
+    """Serve the live-data paper desk on the endpoint's websocket until SIGINT or SIGTERM."""
+    # Deferred like the feed loop: importing the CLI loads no desk, bus or tool catalog.
+    from pumpgrok.datafeed import feed_loop, live_serve  # noqa: PLC0415
+    from pumpgrok.datafeed.live_desk import LiveDeskError  # noqa: PLC0415
+
+    try:
+        return live_serve.run_live_desk(
+            settings,
+            ws_url=feed_loop._ws_url(endpoint),
+            repo_root=_repo_root(),
+            health_host=settings.health.host,
+            health_port=settings.health.port,
+        )
+    except LiveDeskError as exc:
+        _say(sys.stderr, f"live serve --trade refused: {exc}")
+        return EXIT_CONFIG
 
 
 def _live_verb(args: argparse.Namespace, settings: Settings) -> int:
