@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -23,6 +24,7 @@ from pumpgrok.config.settings import ExitsSettings, FilterSettings
 from pumpgrok.core.ids import Clock, CorrelationId, IdFactory, bind_correlation
 from pumpgrok.core.side_effect import SideEffect
 from pumpgrok.core.tool import Tool
+from pumpgrok.datafeed.curve_account import CurveAccountReader, bonding_curve_address
 from pumpgrok.datafeed.events import CurveObservation
 from pumpgrok.datafeed.launches import Launch, LaunchBook, Stage
 from pumpgrok.datafeed.logs import _TRUNCATED, _notification_value, _pump_payloads
@@ -99,6 +101,17 @@ class DeskConfig:
 WAITING_FOR_PRICE: Final[str] = "waiting:no_fresh_price"
 
 
+#: A held mint's curve account is read at most this often while its price is fenced.
+ACCOUNT_READ_EVERY_S: Final[float] = 2.0
+
+
+def _curve_address_or_empty(mint: str) -> str:
+    try:
+        return bonding_curve_address(mint)
+    except ValueError:
+        return ""
+
+
 class ScoreReportScreener:
     """Production screen: the rug seat's granted ``safety.score_report`` with the creator.
 
@@ -130,14 +143,27 @@ class ScoreReportScreener:
 
 
 class _LiveCurves:
-    """The exit rules' curve reads over the live price source and the launch book."""
+    """The exit rules' curve reads over the live price source and the launch book.
 
-    def __init__(self, prices: LivePriceSource, book: LaunchBook) -> None:
+    A held mint without a fresh price is refreshed from its curve account first, so a
+    reconnect or a quiet token never leaves its exit rules blind.
+    """
+
+    def __init__(
+        self,
+        prices: LivePriceSource,
+        book: LaunchBook,
+        refresh: Callable[[str], Awaitable[bool]] | None = None,
+    ) -> None:
         self._prices = prices
         self._book = book
+        self._refresh = refresh
 
     async def curve(self, mint: str) -> CurveSnapshot | None:
-        return await self._prices.curve(mint)
+        snapshot = await self._prices.curve(mint)
+        if snapshot is None and self._refresh is not None and await self._refresh(mint):
+            snapshot = await self._prices.curve(mint)
+        return snapshot
 
     def last_open_reserves(self, mint: str) -> tuple[int, int] | None:
         launch = self._book.get(mint)
@@ -171,6 +197,7 @@ class LiveDesk:
         screener: Screener | None = None,
         seed: int = 0,
         health_path: str | None = None,
+        curve_reader: CurveAccountReader | None = None,
     ) -> None:
         screen = root.risk.creator_screen
         if screen is None:
@@ -193,12 +220,14 @@ class LiveDesk:
         )
         self.exits = ExitRules(
             store=root.store,
-            curves=cast(Any, _LiveCurves(prices, self.book)),
+            curves=cast(Any, _LiveCurves(prices, self.book, self.refresh_held_price)),
             exits=exits,
             clock=clock,
             place_sell=self._place_sell,
             graduate=self._close_graduated,
         )
+        self._curve_reader = curve_reader
+        self._account_reads: dict[str, float] = {}
         self._screening: set[asyncio.Task[None]] = set()
         self._inflight: set[str] = set()
         self._last_mark = -MARK_EVERY_S
@@ -212,6 +241,7 @@ class LiveDesk:
             "truncated": 0,
             "events": 0,
             "non_sol_quote": 0,
+            "account_reads": 0,
         }
         self.supervisor = Supervisor(
             store=root.store,
@@ -239,7 +269,7 @@ class LiveDesk:
             launch = Launch(
                 mint=position.mint,
                 creator="",
-                curve_account="",
+                curve_account=_curve_address_or_empty(position.mint),
                 name="",
                 uri="",
                 created_at=now,
@@ -250,6 +280,46 @@ class LiveDesk:
             )
             held += self.book.create(launch)
         return held
+
+    async def refresh_held_price(self, mint: str) -> bool:
+        """Price a held mint from its curve account; at most once per ``ACCOUNT_READ_EVERY_S``.
+
+        Only bought launches are refreshed: entries still price from trade events alone.
+        Returns True when a fresh observation was stored.
+        """
+        launch = self.book.get(mint)
+        if self._curve_reader is None or launch is None or launch.stage is not Stage.BOUGHT:
+            return False
+        now = self.clock.now()
+        if now - self._account_reads.get(mint, -math.inf) < ACCOUNT_READ_EVERY_S:
+            return False
+        self._account_reads[mint] = now
+        account = launch.curve_account or _curve_address_or_empty(mint)
+        if not account:
+            return False
+        state = await self._curve_reader.read(account)
+        if state is None:
+            return False
+        launch.s_lamports = state.virtual_sol_reserves_lamports
+        launch.t_units = state.virtual_token_reserves_units
+        launch.real_sol_lamports = state.real_sol_reserves_lamports
+        launch.complete = launch.complete or state.complete
+        self.stats["account_reads"] += 1
+        try:
+            self.prices.observe_account_read(
+                CurveObservation(
+                    mint=mint,
+                    ts_utc=self.clock.utc_iso(),
+                    s_lamports=launch.s_lamports,
+                    t_units=launch.t_units,
+                    complete=launch.complete,
+                    source=LIVE_SOURCE,
+                )
+            )
+        except OverflowError:
+            log.warning("live price capacity full; %s not priced", mint[:8])
+            return False
+        return True
 
     # -- feed ---------------------------------------------------------------
 

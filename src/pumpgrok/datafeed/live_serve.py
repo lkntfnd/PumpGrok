@@ -12,8 +12,10 @@ import contextlib
 import logging
 from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 from pumpgrok.config.settings import Settings
+from pumpgrok.datafeed.curve_account import CurveAccountReader
 from pumpgrok.datafeed.launches import Stage
 from pumpgrok.datafeed.live_desk import FORENSICS_OFF, DeskConfig, LiveDesk, LiveDeskError
 from pumpgrok.datafeed.logs import PUMP_PROGRAM_ID
@@ -26,8 +28,9 @@ from pumpgrok.replay.rng import make_rng
 from pumpgrok.supervisor.health import HealthServer
 from pumpgrok.supervisor.lifecycle import install_signal_handlers, shutdown
 from pumpgrok.tools import build_live_operator_root
+from pumpgrok.tools.onchain.rpc import RpcClient
 
-__all__ = ["PRICE_MAX_AGE_S", "run_live_desk", "serve_live_desk"]
+__all__ = ["PRICE_MAX_AGE_S", "http_url", "run_live_desk", "serve_live_desk"]
 
 log = logging.getLogger("pumpgrok.datafeed.live_serve")
 
@@ -40,6 +43,15 @@ LOGS_FILTER: list[object] = [{"mentions": [PUMP_PROGRAM_ID]}, {"commitment": "co
 def logs_socket(ws_url: str) -> AsyncIterator[Mapping[str, object]]:
     """The pump program's logs subscription on ``ws_url`` (keyless wss URL)."""
     return open_rpc_subscription(ws_url, "logsSubscribe", LOGS_FILTER)
+
+
+def http_url(ws_url: str) -> str:
+    """The HTTP RPC URL of a websocket RPC URL: ``wss`` becomes ``https``, ``ws`` ``http``."""
+    parts = urlsplit(ws_url)
+    scheme = {"wss": "https", "ws": "http"}.get(parts.scheme)
+    if scheme is None:
+        raise ValueError("the logs endpoint must be a ws or wss URL")
+    return urlunsplit((scheme, parts.netloc, parts.path, parts.query, ""))
 
 
 async def serve_live_desk(
@@ -95,6 +107,9 @@ async def serve_live_desk(
             exits=settings.exits,
             seed=settings.replay.seed,
             health_path=health_path,
+            curve_reader=CurveAccountReader(
+                RpcClient([http_url(ws_url)], root.client, clock, make_rng(settings.replay.seed))
+            ),
         )
         held = await desk.reseed_held()
     except BaseException:

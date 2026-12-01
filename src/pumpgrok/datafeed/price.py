@@ -61,15 +61,24 @@ class LivePriceSource:
         Only frames carrying the live label are stored. Fixture or unknown labels never
         occupy live state, so they cannot be priced later under any label.
         """
+        self._store(observation, from_socket=True)
+
+    def observe_account_read(self, observation: CurveObservation) -> None:
+        """Store reserves read from the curve account over HTTP RPC, not from the socket.
+
+        The read does not depend on the logs socket, so the socket's health does not gate
+        it; every other check of :meth:`observe` applies, including the generation fence.
+        """
+        self._store(observation, from_socket=False)
+
+    def _store(self, observation: CurveObservation, *, from_socket: bool) -> None:
         stamp = observation.validate()
         if observation.source != LIVE_SOURCE:
             return
         now = self._clock.now()
-        if (
-            not math.isfinite(now)
-            or stamp > now
-            or self._health.status_at(now) is not SourceStatus.live
-        ):
+        if not math.isfinite(now) or stamp > now:
+            return
+        if from_socket and self._health.status_at(now) is not SourceStatus.live:
             return
         generation = self._health.connection_generation
         previous = self._observations.get(observation.mint)
