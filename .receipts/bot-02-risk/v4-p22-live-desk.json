@@ -54,6 +54,15 @@
         "src/pumpgrok/datafeed/live_desk.py",
         "tests/datafeed/test_live_desk.py"
       ]
+    },
+    {
+      "sha": "1928f6c",
+      "task": "Keep a screened launch ready until a fresh price; log sniper outcomes",
+      "files": [
+        "src/pumpgrok/datafeed/live_desk.py",
+        "src/pumpgrok/datafeed/live_serve.py",
+        "tests/datafeed/test_live_desk.py"
+      ]
     }
   ],
   "commands": [
@@ -151,6 +160,21 @@
       "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -o addopts='' -q (full suite on this branch, outside the Claude Code sandbox)",
       "exit_code": 1,
       "output_tail": "9 failed, 4715 passed, 3 skipped in 299.18s; all 9 in tests/desk/test_hermes_installer_enabled.py (system python3 lacks pyyaml)"
+    },
+    {
+      "cmd": "pumpgrok live serve --rpc https://api.mainnet-beta.solana.com --trade, 20 minutes, with bot-05-rug/curve-account-206",
+      "exit_code": 124,
+      "output_tail": "42 launches refused as forensics BLIND (creator history over the 300-signature cap); 5 forensics PASS; 0 orders; 13 socket reconnects"
+    },
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -o addopts='' -q tests/datafeed/test_live_desk.py",
+      "exit_code": 0,
+      "output_tail": "13 passed in 1.09s"
+    },
+    {
+      "cmd": "sed: drop the ready launch again when its price is fenced (temporary), same pytest, then restore",
+      "exit_code": 1,
+      "output_tail": "1 failed, 12 passed in 1.10s"
     }
   ],
   "claims": [
@@ -195,6 +219,15 @@
     {
       "claim": "The non-SOL test fails when the zero-SOL-reserve drop is removed.",
       "evidence_command_index": 17,
+      "expects_failure": true
+    },
+    {
+      "claim": "A ready launch whose price is fenced by a reconnect waits and fills on its next trade.",
+      "evidence_command_index": 20
+    },
+    {
+      "claim": "The waiting test fails when the launch is dropped instead.",
+      "evidence_command_index": 21,
       "expects_failure": true
     }
   ],
