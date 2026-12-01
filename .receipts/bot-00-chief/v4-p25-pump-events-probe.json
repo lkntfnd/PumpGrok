@@ -1,0 +1,72 @@
+{
+  "task_id": "v4-p25-pump-events-probe",
+  "bot": "bot-00-chief",
+  "branch": "bot-00-chief/pump-events-probe",
+  "phase": "v5-forensics",
+  "plan": "Keep the event decoder review re-runnable: a read-only probe that compares decoded pump trade events with the bonding-curve accounts they wrote. Stacked on bot-05-rug/event-decoder-review, whose fixture it produced.",
+  "purpose": "Seat receipt for scripts/probe_pump_events.py and its tests.",
+  "status": "awaiting owner review; approved_by is left for the owner.",
+  "commits": [
+    {
+      "sha": "6b66681",
+      "task": "Read-only probe of pump trade events against curve accounts",
+      "files": [
+        "scripts/probe_pump_events.py",
+        "tests/desk/test_probe_pump_events.py"
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -o addopts='' -q tests/desk/test_probe_pump_events.py tests/desk/test_probe_pump_accounts.py",
+      "exit_code": 0,
+      "output_tail": "21 passed in 0.33s"
+    },
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python scripts/probe_pump_events.py --mints 25 (2026-12-02, first run)",
+      "exit_code": 0,
+      "output_tail": "counts={'no_trade_in_newest': 3, 'match': 7, 'raced': 1, 'non_sol_quote': 3}"
+    },
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python scripts/probe_pump_events.py --mints 15 (2026-12-02, second run)",
+      "exit_code": 1,
+      "output_tail": "counts={'raced': 5, 'match': 6, 'no_trade_in_newest': 2, 'non_sol_quote': 1, 'mismatch': 1}; the mismatch is a 1-base-unit sell for 0 SOL on a mayhem curve: vtok and rtok differ by 1 unit, vsol and rsol equal"
+    },
+    {
+      "cmd": ".venv/bin/python -m ruff check . && .venv/bin/python -m ruff format --check .",
+      "exit_code": 0,
+      "output_tail": "All checks passed!"
+    },
+    {
+      "cmd": "python -P ci/gates/check_ownership.py --bot bot-00-chief --base bot-05-rug/event-decoder-review",
+      "exit_code": 0,
+      "output_tail": "G-1 PASS \u2014 bot-00-chief: 2 file(s) within owned paths"
+    },
+    {
+      "cmd": "python -P ci/gates/check_secrets.py --base bot-05-rug/event-decoder-review",
+      "exit_code": 0,
+      "output_tail": "G-3 PASS \u2014 2 file(s) scanned, no secrets detected"
+    }
+  ],
+  "claims": [
+    {
+      "claim": "The probe derives each bonding-curve address from its mint, refuses an http or credential-bearing endpoint before any read, and its client refuses any method outside the three reads.",
+      "evidence_command_index": 0
+    },
+    {
+      "claim": "On mainnet the probe compares decoded trade reserves with curve accounts and records each sample's status.",
+      "evidence_command_index": 1
+    },
+    {
+      "claim": "The probe exits 1 and records the sample when any SOL-quoted curve differs, including a 1-unit difference.",
+      "evidence_command_index": 2,
+      "expects_failure": true
+    }
+  ],
+  "deviations": [],
+  "unverified": [
+    "Why the 1-unit dust sell differs is not established: either the event reports one unit the account does not hold, or getSignaturesForAddress ordered two same-slot transactions differently from execution.",
+    "CI on the fork was not observed for this branch at receipt time."
+  ],
+  "rollback_plan": "Before merge: close the pull request. After merge: revert the merge commit on main through a new pull request (git revert -m 1 <merge-sha>). The script is read-only and runs only by hand. Data implications: it writes var/probe/pump_events.json, which nothing reads; a revert leaves the file and needs no migration. Expected recovery time: about 5 minutes."
+}
