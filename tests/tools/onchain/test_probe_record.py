@@ -5,7 +5,8 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-from pumpgrok.tools.onchain.pump_events import EVENT_DECODE_STATUS, decode_status
+from pumpgrok.tools.onchain import pump_events
+from pumpgrok.tools.onchain.pump_events import decode_status
 
 
 def probe_record_status(error: str | None) -> str:
@@ -24,7 +25,7 @@ def test_error_records_assumed_with_error() -> None:
 def test_success_is_pending_review_not_verified() -> None:
     assert probe_record_status(None) == "decoded_pending_review"
     assert "VERIFIED" not in probe_record_status(None)
-    assert EVENT_DECODE_STATUS == "ASSUMED"
+    assert pump_events.EVENT_DECODE_STATUS == "ASSUMED"
     assert decode_status(reviewed_by=None) == "ASSUMED"
 
 

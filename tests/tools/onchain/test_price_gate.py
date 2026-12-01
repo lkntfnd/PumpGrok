@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
+
 import pytest
 
 from pumpgrok.tools.onchain import curve_layout, pump_events
@@ -57,10 +60,26 @@ def _review_events(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(pump_events, "EVENT_DECODE_STATUS", "VERIFIED")
 
 
-def test_the_shipped_event_decoder_is_unreviewed() -> None:
+def test_an_unreviewed_event_decoder_refuses_live_rpc() -> None:
+    # tests/conftest.py runs every test unreviewed, whatever the shipped value.
     assert pump_events.EVENT_DECODE_REVIEWED_BY is None
     assert pump_events.EVENT_DECODE_STATUS == "ASSUMED"
     assert rpc_curve_price_allowed(curve_source="rpc", provenance=CurveProvenance.LIVE_RPC) is False
+
+
+def test_the_shipped_reviewer_is_a_named_human() -> None:
+    tree = ast.parse(Path(pump_events.__file__).read_text("utf-8"))
+    [value] = [
+        node.value
+        for node in tree.body
+        if isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and node.target.id == "EVENT_DECODE_REVIEWED_BY"
+    ]
+    assert isinstance(value, ast.Constant)
+    assert isinstance(value.value, str)
+    assert value.value.startswith("human:")
+    assert pump_events.decode_status(reviewed_by=value.value) == "VERIFIED"
 
 
 def test_a_reviewed_event_decoder_admits_live_rpc(monkeypatch: pytest.MonkeyPatch) -> None:

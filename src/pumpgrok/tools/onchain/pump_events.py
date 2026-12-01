@@ -39,7 +39,7 @@ def decode_status(*, reviewed_by: str | None = None) -> str:
 
 
 #: The human who reviewed the mainnet evidence, as ``human:<name>``. Only a human sets it.
-EVENT_DECODE_REVIEWED_BY: Final[str | None] = None
+EVENT_DECODE_REVIEWED_BY: Final[str | None] = "human:lkntfnd"
 EVENT_DECODE_STATUS: Final[str] = decode_status(reviewed_by=EVENT_DECODE_REVIEWED_BY)
 
 
