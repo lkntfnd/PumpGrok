@@ -22,7 +22,7 @@ _READ_ERRORS = (RpcError, DataStale)
 _V = TypeVar("_V")
 _TX_CONFIG = {
     "encoding": "jsonParsed",
-    "maxSupportedTransactionVersion": 0,
+    "maxSupportedTransactionVersion": 1,
     "commitment": "confirmed",
 }
 
