@@ -5,7 +5,8 @@
   "phase": "v5-forensics",
   "plan": "Second link of the live paper entry stack: the paper factory binds the live price source with LIVE_RPC provenance so the reviewed price gate (bot-05-rug/event-decoder-review) can admit it. Stacked on bot-05-rug/event-decoder-review; PR #8 stacks on this branch.",
   "purpose": "Seat receipt for BoundEntryPolicy(live=True) and its use in the paper factory's live composition.",
-  "status": "awaiting owner review; approved_by is left for the owner.",
+  "status": "signed by the owner's instruction in chat",
+  "approved_by": "human:lkntfnd (owner instruction in chat 2026-12-02: \"Sign them for me\"; written by Claude on the owner's behalf, not an independent review)",
   "commits": [
     {
       "sha": "0065d17",

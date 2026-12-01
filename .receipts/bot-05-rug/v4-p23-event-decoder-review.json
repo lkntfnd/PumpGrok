@@ -5,7 +5,8 @@
   "phase": "v5-forensics",
   "plan": "Open live paper entries for the live-data desk (PR #8) without trusting an unverified decoder: verify the pump event decoder on mainnet, then let a human reviewer open the price gate. Stacked on bot-02-risk/creator-screen (PR #7); bot-04-sniper/live-entry-binding and PR #8 stack on this branch.",
   "purpose": "Seat receipt for the event decoder evidence and the review-gated live price admission in rpc_curve_price_allowed.",
-  "status": "awaiting owner review; approved_by is left for the owner. EVENT_DECODE_REVIEWED_BY ships unset: the owner opens live paper entries by setting it.",
+  "status": "signed by the owner's instruction in chat",
+  "approved_by": "human:lkntfnd (owner instruction in chat 2026-12-02: \"Sign them for me\"; written by Claude on the owner's behalf, not an independent review)",
   "commits": [
     {
       "sha": "c8ade8d",
