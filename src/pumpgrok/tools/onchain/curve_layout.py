@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict
 
 from pumpgrok.core.units import lamports_to_sol, sol_to_lamports
 from pumpgrok.tools._common import UNITS_PER_TOKEN
+from pumpgrok.tools.onchain import pump_events
 
 #: Token-first 49-byte layout: disc, virt_token, virt_sol, real_token,
 #: real_sol, total_supply, completion flag. Token fields precede SOL fields.
@@ -199,11 +200,23 @@ class CurveProvenance(Enum):
 VERIFIED_REPLAY_SOURCE: Final[str] = "fixture"
 
 
-def rpc_curve_price_allowed(*, curve_source: str, provenance: CurveProvenance) -> bool:
-    """Admit an entry price only from verified replay provenance (fail closed).
+#: The curve source label every live snapshot carries (``datafeed.price.LIVE_SOURCE``).
+LIVE_EVENT_SOURCE: Final[str] = "rpc"
 
-    Every provenance other than ``VERIFIED_REPLAY`` is refused, including a
-    non-replay snapshot whose source label reads ``fixture``. ``LAYOUT_STATUS``
-    does not widen admission: no live RPC provenance is admitted yet.
+
+def rpc_curve_price_allowed(*, curve_source: str, provenance: CurveProvenance) -> bool:
+    """Admit an entry price from verified replay, or from reviewed live events (fail closed).
+
+    Verified replay is admitted under the ``fixture`` label only. A live snapshot is
+    admitted only when the pump event decoder reads VERIFIED with a human reviewer
+    named (``pump_events.EVENT_DECODE_REVIEWED_BY``): live snapshots are built only
+    from decoded trade events, never from this module's account decode.
+    ``LAYOUT_STATUS`` does not widen admission. Every other provenance is refused.
     """
-    return provenance is CurveProvenance.VERIFIED_REPLAY and curve_source == VERIFIED_REPLAY_SOURCE
+    if provenance is CurveProvenance.VERIFIED_REPLAY:
+        return curve_source == VERIFIED_REPLAY_SOURCE
+    if provenance is CurveProvenance.LIVE_RPC and curve_source == LIVE_EVENT_SOURCE:
+        return pump_events.EVENT_DECODE_STATUS == "VERIFIED" and bool(
+            pump_events.EVENT_DECODE_REVIEWED_BY
+        )
+    return False

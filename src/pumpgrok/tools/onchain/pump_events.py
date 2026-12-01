@@ -10,8 +10,18 @@ Truncation, an invalid bool byte, invalid UTF-8 and invalid base64 raise
 
 Amounts are integer base units (lamports, token base units); timestamps are the chain's
 unix seconds; pubkeys are base58 strings. Field order follows the public pump IDL as cited
-in the v4 research (B-strategies-backtest-data, section 1). The discriminators are pinned;
-the field layouts were approved by human review (``EVENT_DECODE_REVIEWED_BY``).
+in the v4 research (B-strategies-backtest-data, section 1). The discriminators are pinned.
+
+Mainnet evidence (a read-only probe on 2026-12-02, pinned by
+``tests/tools/onchain/test_pump_events_live_capture.py``): the four reserve fields of a
+decoded trade equal the bonding-curve account written by that trade, on standard and
+mayhem curves. A trade event now carries 132 bytes after ``mayhem_mode`` that this
+decoder does not read. A curve quoted in a token other than SOL reports zero SOL
+reserves; callers must not price it.
+
+``EVENT_DECODE_STATUS`` reads VERIFIED only when a human reviewer is named in
+``EVENT_DECODE_REVIEWED_BY``. Live paper entries are admitted only then
+(:func:`pumpgrok.tools.onchain.curve_layout.rpc_curve_price_allowed`).
 """
 
 from __future__ import annotations
@@ -22,18 +32,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
 
-# Independently reviewed event evidence is required before changing this status.
-EVENT_DECODE_STATUS: Final[str] = "ASSUMED"
-EVENT_DECODE_REVIEWED_BY: Final[str | None] = None
-
 
 def decode_status(*, reviewed_by: str | None = None) -> str:
-    """Decode status for a reviewer: VERIFIED only with a human name set.
-
-    Pure helper for tests and the probe record. The shipped literal stays
-    ASSUMED; callers pass a human name only after human review.
-    """
+    """Decode status for a reviewer: VERIFIED only with a human name set."""
     return "VERIFIED" if reviewed_by else "ASSUMED"
+
+
+#: The human who reviewed the mainnet evidence, as ``human:<name>``. Only a human sets it.
+EVENT_DECODE_REVIEWED_BY: Final[str | None] = None
+EVENT_DECODE_STATUS: Final[str] = decode_status(reviewed_by=EVENT_DECODE_REVIEWED_BY)
 
 
 class EventDecodeError(ValueError):

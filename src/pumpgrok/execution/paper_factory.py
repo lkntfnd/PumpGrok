@@ -140,7 +140,7 @@ def _compose_live(
         raise ValueError("live composition composes only the paper ledger source")
     if type(live_source) is not LivePriceSource:
         raise ValueError("live source must be the exact LivePriceSource")
-    policy = BoundEntryPolicy(live_source, supported=(LivePriceSource,))
+    policy = BoundEntryPolicy(live_source, supported=(LivePriceSource,), live=True)
     live_source.set_observer(reserves_observer)
     return policy, live_source
 

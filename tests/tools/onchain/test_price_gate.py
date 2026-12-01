@@ -1,10 +1,10 @@
-"""Entry price admission must fail closed unless provenance is verified replay."""
+"""Entry price admission fails closed unless replay is verified or live events are reviewed."""
 
 from __future__ import annotations
 
 import pytest
 
-from pumpgrok.tools.onchain import curve_layout
+from pumpgrok.tools.onchain import curve_layout, pump_events
 from pumpgrok.tools.onchain.curve_layout import CurveProvenance, rpc_curve_price_allowed
 
 NON_REPLAY_PROVENANCES = [
@@ -50,3 +50,45 @@ def test_live_rpc_is_refused_even_with_verified_layout(monkeypatch: pytest.Monke
 def test_provenance_argument_is_required() -> None:
     with pytest.raises(TypeError):
         rpc_curve_price_allowed(curve_source="fixture")  # type: ignore[call-arg]
+
+
+def _review_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pump_events, "EVENT_DECODE_REVIEWED_BY", "human:reviewer")
+    monkeypatch.setattr(pump_events, "EVENT_DECODE_STATUS", "VERIFIED")
+
+
+def test_the_shipped_event_decoder_is_unreviewed() -> None:
+    assert pump_events.EVENT_DECODE_REVIEWED_BY is None
+    assert pump_events.EVENT_DECODE_STATUS == "ASSUMED"
+    assert rpc_curve_price_allowed(curve_source="rpc", provenance=CurveProvenance.LIVE_RPC) is False
+
+
+def test_a_reviewed_event_decoder_admits_live_rpc(monkeypatch: pytest.MonkeyPatch) -> None:
+    _review_events(monkeypatch)
+    assert rpc_curve_price_allowed(curve_source="rpc", provenance=CurveProvenance.LIVE_RPC) is True
+
+
+def test_a_verified_status_without_a_reviewer_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pump_events, "EVENT_DECODE_STATUS", "VERIFIED")
+    assert rpc_curve_price_allowed(curve_source="rpc", provenance=CurveProvenance.LIVE_RPC) is False
+
+
+@pytest.mark.parametrize("source", ["fixture", "RPC", "rpc:verified", "pumpportal", "rest"])
+def test_reviewed_events_admit_only_the_live_label(
+    monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    _review_events(monkeypatch)
+    assert (
+        rpc_curve_price_allowed(curve_source=source, provenance=CurveProvenance.LIVE_RPC) is False
+    )
+
+
+@pytest.mark.parametrize(
+    "provenance", [CurveProvenance.UNVERIFIED_FIXTURE, CurveProvenance.UNKNOWN]
+)
+def test_reviewed_events_do_not_admit_other_provenances(
+    monkeypatch: pytest.MonkeyPatch, provenance: CurveProvenance
+) -> None:
+    _review_events(monkeypatch)
+    for source in ("rpc", "fixture"):
+        assert rpc_curve_price_allowed(curve_source=source, provenance=provenance) is False

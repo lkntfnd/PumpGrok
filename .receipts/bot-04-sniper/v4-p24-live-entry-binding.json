@@ -1,0 +1,75 @@
+{
+  "task_id": "v4-p24-live-entry-binding",
+  "bot": "bot-04-sniper",
+  "branch": "bot-04-sniper/live-entry-binding",
+  "phase": "v5-forensics",
+  "plan": "Second link of the live paper entry stack: the paper factory binds the live price source with LIVE_RPC provenance so the reviewed price gate (bot-05-rug/event-decoder-review) can admit it. Stacked on bot-05-rug/event-decoder-review; PR #8 stacks on this branch.",
+  "purpose": "Seat receipt for BoundEntryPolicy(live=True) and its use in the paper factory's live composition.",
+  "status": "awaiting owner review; approved_by is left for the owner.",
+  "commits": [
+    {
+      "sha": "0065d17",
+      "task": "Bind the live price source as LIVE_RPC provenance",
+      "files": [
+        "src/pumpgrok/execution/entry_hook.py",
+        "src/pumpgrok/execution/paper_adapter/buy.py",
+        "src/pumpgrok/execution/paper_adapter/confirm_stages.py",
+        "src/pumpgrok/execution/paper_factory.py",
+        "tests/execution/test_live_entry_policy.py"
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -o addopts='' -q tests/execution/test_live_entry_policy.py",
+      "exit_code": 0,
+      "output_tail": "4 passed in 0.25s"
+    },
+    {
+      "cmd": "sed: drop live=True from _compose_live (temporary), pytest tests/execution/test_live_entry_policy.py, then restore",
+      "exit_code": 1,
+      "output_tail": "1 failed, 3 passed in 0.27s"
+    },
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -o addopts='' -q tests/execution tests/tools/onchain tests/replay tests/datafeed",
+      "exit_code": 0,
+      "output_tail": "641 passed in 17.59s"
+    },
+    {
+      "cmd": ".venv/bin/python -m ruff check . && .venv/bin/python -m ruff format --check . && .venv/bin/python -m mypy src/",
+      "exit_code": 0,
+      "output_tail": "All checks passed; Success: no issues found in 369 source files"
+    },
+    {
+      "cmd": "python -P ci/gates/check_ownership.py --bot bot-04-sniper --base bot-05-rug/event-decoder-review",
+      "exit_code": 0,
+      "output_tail": "G-1 PASS \u2014 bot-04-sniper: 5 file(s) within owned paths"
+    },
+    {
+      "cmd": "python -P ci/gates/check_secrets.py --base bot-05-rug/event-decoder-review",
+      "exit_code": 0,
+      "output_tail": "G-3 PASS \u2014 5 file(s) scanned, no secrets detected"
+    }
+  ],
+  "claims": [
+    {
+      "claim": "A live-bound entry policy reads LIVE_RPC, refuses live prices until the event decoder is reviewed, then admits the rpc label only; an unbound policy admits nothing.",
+      "evidence_command_index": 0
+    },
+    {
+      "claim": "The paper factory's live composition binds the live source as LIVE_RPC, and the test fails without that binding.",
+      "evidence_command_index": 1,
+      "expects_failure": true
+    },
+    {
+      "claim": "Replay and existing execution tests are unchanged by the new binding.",
+      "evidence_command_index": 2
+    }
+  ],
+  "deviations": [],
+  "unverified": [
+    "A live fill end to end is exercised in PR #8 (tests/datafeed/test_live_desk.py) under a simulated review, not here.",
+    "CI on the fork was not observed for this branch at receipt time."
+  ],
+  "rollback_plan": "Before merge: close the pull request. After merge: revert the merge commit on main through a new pull request (git revert -m 1 <merge-sha>). Until a human sets EVENT_DECODE_REVIEWED_BY the price gate refuses every live price, so the binding is inert. Data implications: none written by this change; paper rows recorded after a review are paper-only and need no migration. Expected recovery time: about 10 minutes."
+}
