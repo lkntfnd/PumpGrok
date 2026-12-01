@@ -1,0 +1,63 @@
+{
+  "task_id": "v4-p29-exit-curve-refresh",
+  "bot": "bot-02-risk",
+  "branch": "bot-02-risk/exit-curve-refresh",
+  "phase": "v5-forensics",
+  "plan": "Keep exit rules priced when trade events go quiet: refresh a held position from its curve account. Stacked on bot-05-rug/tx-version-1 (needs the 206-byte decode).",
+  "purpose": "Seat receipt for curve account refreshes of held positions in the live-data desk.",
+  "status": "signed under the owner's standing instruction for routine fixes",
+  "approved_by": "human:lkntfnd (owner instruction in chat 2026-12-02: \"Fix exit pricing\", plus the standing instruction to write approved_by, commit and push routine fixes; written by Claude, not an independent review)",
+  "commits": [
+    {
+      "sha": "ea0e60f",
+      "task": "Price a held position from its curve account when events go quiet",
+      "files": [
+        "src/pumpgrok/datafeed/curve_account.py",
+        "src/pumpgrok/datafeed/live_desk.py",
+        "src/pumpgrok/datafeed/live_serve.py",
+        "src/pumpgrok/datafeed/price.py",
+        "tests/datafeed/test_curve_account.py",
+        "tests/datafeed/test_live_desk.py"
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "cmd": "pumpgrok live serve --rpc https://api.mainnet-beta.solana.com --trade, 20 minutes, before this fix",
+      "exit_code": 124,
+      "output_tail": "1 fill; 'position CwKTdocT without price 3 passes in a row'; stop_loss exit at -59.3%, realized -6028988 lamports; 21 socket reconnects"
+    },
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -o addopts='' -q tests/datafeed tests/execution tests/tools",
+      "exit_code": 0,
+      "output_tail": "942 passed in 12.42s"
+    },
+    {
+      "cmd": "sed: disable the account refresh in _LiveCurves.curve (temporary), pytest tests/datafeed/test_live_desk.py, then restore",
+      "exit_code": 1,
+      "output_tail": "1 failed, 15 passed in 1.39s"
+    },
+    {
+      "cmd": ".venv/bin/python -m ruff check . && .venv/bin/python -m mypy src/",
+      "exit_code": 0,
+      "output_tail": "All checks passed; Success: no issues found in 373 source files"
+    }
+  ],
+  "claims": [
+    {
+      "claim": "A held position whose price is fenced by a reconnect, on a token that no longer trades, is priced from its curve account and exits on the stop-loss; reads are throttled, entries are never refreshed, and a reseeded position knows its curve address.",
+      "evidence_command_index": 1
+    },
+    {
+      "claim": "The fenced-exit test fails without the refresh.",
+      "evidence_command_index": 2,
+      "expects_failure": true
+    }
+  ],
+  "deviations": [],
+  "unverified": [
+    "A live session with this fix is running at receipt time; its result is not recorded here.",
+    "CI on the fork was not observed for this branch at receipt time."
+  ],
+  "rollback_plan": "Before merge: close the pull request. After merge: revert the merge commit on main through a new pull request (git revert -m 1 <merge-sha>); held positions go back to event prices only. Data implications: none beyond paper ledger rows, which need no migration. Expected recovery time: about 10 minutes."
+}

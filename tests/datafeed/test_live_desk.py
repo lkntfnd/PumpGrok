@@ -12,6 +12,7 @@ import pytest
 import pumpgrok.tools as tools_module
 from pumpgrok.config.settings import FilterSettings, load_settings
 from pumpgrok.core.ids import IdFactory
+from pumpgrok.datafeed.curve_account import bonding_curve_address
 from pumpgrok.datafeed.launches import Launch, Stage
 from pumpgrok.datafeed.live_desk import DeskConfig, LiveDesk, LiveDeskError, ScoreReportScreener
 from pumpgrok.datafeed.logs import PUMP_PROGRAM_ID
@@ -25,6 +26,7 @@ from pumpgrok.risk.creator_screen import ScreenEntry
 from pumpgrok.supervisor.seat_task import SeatContext
 from pumpgrok.tools import OperatorRoot, compose_operator_root, ensure_paper_genesis
 from pumpgrok.tools.onchain import pump_events
+from pumpgrok.tools.onchain.curve_layout import CurveState
 from pumpgrok.tools.onchain.pump_events import _base58
 from pumpgrok.tools.safety.score_report import SCORE_SPEC
 
@@ -125,6 +127,7 @@ def _desk(
     forensics: bool = True,
     verdict: str = "PASS",
     fresh: bool = True,
+    curve_reader: Any = None,
 ) -> tuple[LiveDesk, _Screener | None, FixtureClock]:
     clock = FixtureClock(start=START)
     ledger = tmp_path / "ledger.sqlite"
@@ -168,6 +171,7 @@ def _desk(
             filter_cfg=FilterSettings(min_unique_buyers=5, min_age_seconds=120.0),
             exits=settings.exits,
             screener=screener,
+            curve_reader=curve_reader,
         )
     except LiveDeskError:
         asyncio.run(root.client.aclose())
@@ -512,3 +516,100 @@ def test_a_ready_launch_without_a_fresh_price_waits_for_its_next_trade(
     finally:
         asyncio.run(desk.close())
         desk.root.store.close()
+
+
+class _Reader:
+    """Fake curve account reads: a scripted state per call, counting reads."""
+
+    def __init__(self, state: CurveState | None) -> None:
+        self.state = state
+        self.reads: list[str] = []
+
+    async def read(self, curve_account: str) -> CurveState | None:
+        self.reads.append(curve_account)
+        return self.state
+
+
+def _dumped_curve() -> CurveState:
+    return CurveState(
+        virtual_sol_reserves_lamports=20_000_000_000,
+        virtual_token_reserves_units=10**15,
+        real_sol_reserves_lamports=0,
+        real_token_reserves_units=10**15 - 279_900_000_000_000,
+        total_supply_units=10**15,
+        complete=False,
+    )
+
+
+def test_a_held_position_with_a_fenced_price_exits_from_its_curve_account(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _admit_live_prices(monkeypatch)
+    reader = _Reader(_dumped_curve())
+    desk, _screener, clock = _desk(tmp_path, monkeypatch, curve_reader=reader)
+    try:
+        _launch_and_buyers(desk, clock)
+        assert asyncio.run(_one_pass(desk))["bot-04-sniper"] == {
+            "orders": 1,
+            "results": {MINT: "filled"},
+        }
+        # The socket drops and the token never trades again: no event will price it.
+        clock.advance_to(START + 140)
+        desk.health.note_failure()
+
+        exit_result = asyncio.run(_seat(desk, "bot-06-exit"))
+
+        assert reader.reads == [CURVE]
+        assert desk.stats["account_reads"] == 1
+        assert exit_result == {"rule_sells": 1, "open": 0, "released": 1}
+        [closed] = _rows(desk, "PositionClosed")
+        assert closed["payload"]["reason"] == "stop_loss"
+    finally:
+        asyncio.run(desk.close())
+        desk.root.store.close()
+
+
+def test_account_reads_are_throttled_and_never_price_an_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _admit_live_prices(monkeypatch)
+    reader = _Reader(None)
+    desk, _screener, clock = _desk(tmp_path, monkeypatch, curve_reader=reader)
+    try:
+        _launch_and_buyers(desk, clock)
+        asyncio.run(_seat(desk, "bot-05-rug"))
+        asyncio.run(desk.drain_screening())
+        desk.health.note_failure()
+        assert asyncio.run(desk.refresh_held_price(MINT)) is False  # ready, not bought
+        assert reader.reads == []
+
+        desk.book.advance(MINT, Stage.BOUGHT)
+        assert asyncio.run(desk.refresh_held_price(MINT)) is False  # read failed
+        assert asyncio.run(desk.refresh_held_price(MINT)) is False  # throttled
+        clock.advance_to(START + 133)
+        asyncio.run(desk.refresh_held_price(MINT))
+        assert reader.reads == [CURVE, CURVE]
+    finally:
+        asyncio.run(desk.close())
+        desk.root.store.close()
+
+
+def test_a_reseeded_position_knows_its_curve_account(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _admit_live_prices(monkeypatch)
+    desk, _screener, clock = _desk(tmp_path, monkeypatch)
+    try:
+        _launch_and_buyers(desk, clock)
+        asyncio.run(_one_pass(desk))
+    finally:
+        asyncio.run(desk.close())
+        desk.root.store.close()
+    again, _s, _c = _desk(tmp_path, monkeypatch, fresh=False)
+    try:
+        assert asyncio.run(again.reseed_held()) == 1
+        [held] = list(again.book)
+        assert held.curve_account == bonding_curve_address(MINT)
+    finally:
+        asyncio.run(again.close())
+        again.root.store.close()
