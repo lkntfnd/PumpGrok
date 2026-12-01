@@ -143,7 +143,7 @@ async def _serve(
             bound = await server.start(health_host, health_port)
             log.info("live desk health on %s:%d", health_host, bound)
         install_signal_handlers(desk.supervisor.request_stop)
-        log.info("live desk serving, autonomy=%s", desk.supervisor.autonomy_level)
+        log.info("live desk serving, autonomy=%s", desk.supervisor.autonomy_level())
         await desk.supervisor.serve_forever()
     finally:
         # No new entries while seats drain: a BUY placed now would have no feed behind it
