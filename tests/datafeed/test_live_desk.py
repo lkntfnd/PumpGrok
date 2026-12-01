@@ -482,3 +482,33 @@ def test_a_curve_quoted_in_another_token_leaves_the_book_unpriced(
     finally:
         asyncio.run(desk.close())
         desk.root.store.close()
+
+
+def test_a_ready_launch_without_a_fresh_price_waits_for_its_next_trade(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _admit_live_prices(monkeypatch)
+    desk, _screener, clock = _desk(tmp_path, monkeypatch)
+    try:
+        _launch_and_buyers(desk, clock)
+        asyncio.run(_seat(desk, "bot-05-rug"))
+        asyncio.run(desk.drain_screening())
+        assert [launch.stage for launch in desk.book] == [Stage.READY]
+
+        desk.health.note_failure()  # a reconnect fences every stored price
+        result = asyncio.run(_seat(desk, "bot-04-sniper"))
+        assert result == {"orders": 1, "results": {MINT: "waiting:no_fresh_price"}}
+        assert [launch.stage for launch in desk.book] == [Stage.READY]
+
+        clock.advance_to(START + 135)
+        desk.apply_frame(
+            _frame(
+                _trade(BUYERS[0], is_buy=True, vsol=37_000_000_000, vtok=890 * 10**12),
+                sig="after-reconnect",
+            )
+        )
+        result = asyncio.run(_seat(desk, "bot-04-sniper"))
+        assert result == {"orders": 1, "results": {MINT: "filled"}}
+    finally:
+        asyncio.run(desk.close())
+        desk.root.store.close()

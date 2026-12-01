@@ -17,7 +17,7 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Protocol, cast
+from typing import Any, Final, Protocol, cast
 
 from pumpgrok.config.settings import ExitsSettings, FilterSettings
 from pumpgrok.core.ids import Clock, CorrelationId, IdFactory, bind_correlation
@@ -93,6 +93,10 @@ class DeskConfig:
     book_capacity: int = 512
     idle_ttl_s: float = 600.0
     screen_concurrency: int = 4
+
+
+#: Sniper outcome for a ready launch with no fresh price yet; it stays ready.
+WAITING_FOR_PRICE: Final[str] = "waiting:no_fresh_price"
 
 
 class ScoreReportScreener:
@@ -437,7 +441,10 @@ class LiveDesk:
             return {"orders": 0, "observe_only": ctx.observe_only}
         results: dict[str, str] = {}
         for launch in self.book.at(Stage.READY):
-            results[launch.mint] = await self._buy_one(launch.mint)
+            outcome = await self._buy_one(launch.mint)
+            results[launch.mint] = outcome
+            if outcome != WAITING_FOR_PRICE:
+                log.info("buy %s: %s", launch.mint[:8], outcome)
         return {"orders": len(results), "results": results}
 
     async def _buy_one(self, mint: str) -> str:
@@ -465,10 +472,11 @@ class LiveDesk:
 
     async def _claim(self, mint: str) -> str:
         """Move a ready launch to bought with its ticket, or say why it is skipped."""
-        # The curve read also fills the reserves cache the risk liquidity floor reads
+        # The curve read also fills the reserves cache the risk liquidity floor reads.
+        # A reconnect or a quiet spell fences the last price; the launch stays ready
+        # until its next trade prices it again, or idle expiry drops it.
         if await self.prices.curve(mint) is None:
-            self.book.drop(mint)
-            return "skipped:no_fresh_price"
+            return WAITING_FOR_PRICE
         if not self.book.advance(mint, Stage.BOUGHT):
             return "skipped:left_book"
         ticket = self._ticket()
