@@ -103,7 +103,9 @@ class BoundEntryPolicy:
 
     Provenance is per instance: only a policy built with ``replay`` (the
     ``VerifiedReplay`` token whose ``curves`` is this source) admits snapshots as
-    verified replay. A policy built without the token admits nothing.
+    verified replay. A policy built with ``live=True`` binds the live event price
+    source and reads LIVE_RPC, which the price gate admits only once the event
+    decoder is human-reviewed. A policy built with neither admits nothing.
     """
 
     __slots__ = ("_bound", "_provenance", "_supported")
@@ -114,14 +116,17 @@ class BoundEntryPolicy:
         *,
         supported: tuple[type, ...],
         replay: VerifiedReplay | None = None,
+        live: bool = False,
     ) -> None:
         if not supported:
             raise ValueError("entry policy needs at least one supported source class")
         self._supported = frozenset(supported)
         if type(source) not in self._supported:
             raise ValueError(f"unsupported entry source {type(source).__qualname__}")
+        if replay is not None and live:
+            raise ValueError("entry policy binds either a replay or a live source, not both")
         if replay is None:
-            self._provenance = CurveProvenance.UNKNOWN
+            self._provenance = CurveProvenance.LIVE_RPC if live else CurveProvenance.UNKNOWN
         else:
             # Lazy: the factory imports this module at load time.
             from pumpgrok.execution.paper_factory import VerifiedReplay  # noqa: PLC0415
@@ -138,7 +143,7 @@ class BoundEntryPolicy:
 
     @property
     def provenance(self) -> CurveProvenance:
-        """VERIFIED_REPLAY only when constructed from a verify_replay token."""
+        """VERIFIED_REPLAY from a verify_replay token, LIVE_RPC for a live binding, else UNKNOWN."""
         return self._provenance
 
     def check_source(self, source: object | None) -> str | None:
@@ -150,7 +155,7 @@ class BoundEntryPolicy:
 
     def check_snapshot(self, snapshot: CurveSnapshot) -> str | None:
         if not rpc_curve_price_allowed(curve_source=snapshot.source, provenance=self._provenance):
-            return f"curve layout {snapshot.source} reads are ASSUMED"
+            return f"{snapshot.source} entry price is not admitted (unreviewed provenance)"
         return None
 
 

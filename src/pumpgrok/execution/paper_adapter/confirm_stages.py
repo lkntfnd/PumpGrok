@@ -206,7 +206,7 @@ class _ConfirmStagesMixin:
                 request,
                 order_id=order_id,
                 reason="data_unavailable",
-                detail=f"curve layout {curve1.source} reads are ASSUMED",
+                detail=f"{curve1.source} entry price is not admitted (unreviewed provenance)",
                 ledger_source=ledger_source,
                 correlation_id=correlation_id,
             )

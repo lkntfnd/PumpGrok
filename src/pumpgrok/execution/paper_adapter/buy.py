@@ -276,7 +276,7 @@ class _BuyMixin:
                 request,
                 request.decision_id,
                 "data_unavailable",
-                f"curve layout {curve0.source} reads are ASSUMED",
+                f"{curve0.source} entry price is not admitted (unreviewed provenance)",
                 stage="ACCEPTED",
                 source=ledger_source,
                 correlation_id=correlation_id,
