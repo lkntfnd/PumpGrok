@@ -147,9 +147,9 @@
       "output_tail": "1 failed, 11 passed in 1.06s"
     },
     {
-      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -q (full suite, outside the Claude Code sandbox, with the stack below this branch)",
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -o addopts='' -q (full suite on this branch, outside the Claude Code sandbox)",
       "exit_code": 1,
-      "output_tail": "only the 9 tests in tests/desk/test_hermes_installer_enabled.py fail (system python3 lacks pyyaml)"
+      "output_tail": "9 failed, 4715 passed, 3 skipped in 299.18s; all 9 in tests/desk/test_hermes_installer_enabled.py (system python3 lacks pyyaml)"
     }
   ],
   "claims": [
