@@ -1,0 +1,95 @@
+{
+  "task_id": "v4-p23-event-decoder-review",
+  "bot": "bot-05-rug",
+  "branch": "bot-05-rug/event-decoder-review",
+  "phase": "v5-forensics",
+  "plan": "Open live paper entries for the live-data desk (PR #8) without trusting an unverified decoder: verify the pump event decoder on mainnet, then let a human reviewer open the price gate. Stacked on bot-02-risk/creator-screen (PR #7); bot-04-sniper/live-entry-binding and PR #8 stack on this branch.",
+  "purpose": "Seat receipt for the event decoder evidence and the review-gated live price admission in rpc_curve_price_allowed.",
+  "status": "signed by the owner's instruction in chat",
+  "approved_by": "human:lkntfnd (owner instruction in chat 2026-12-02: \"Sign them for me\"; written by Claude on the owner's behalf, not an independent review)",
+  "commits": [
+    {
+      "sha": "c8ade8d",
+      "task": "Verify the pump event decoder against mainnet; gate live entries on human review",
+      "files": [
+        "src/pumpgrok/tools/onchain/curve_layout.py",
+        "src/pumpgrok/tools/onchain/pump_events.py",
+        "tests/tools/onchain/data/pump_live_trades.json",
+        "tests/tools/onchain/test_price_gate.py",
+        "tests/tools/onchain/test_pump_events_live_capture.py"
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "cmd": "read-only mainnet probe (getSignaturesForAddress, getAccountInfo, getSignaturesForAddress, getTransaction per curve; compare only when no trade landed between the two signature reads), six runs on 2026-12-02",
+      "exit_code": 0,
+      "output_tail": "48 of 48 SOL-quoted curves matched on vtok, vsol, rtok, rsol (standard and mayhem curves); 5 mismatches, all trades with zero SOL reserves (curves quoted in another token); every curve account is 206 bytes"
+    },
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -o addopts='' -q tests/tools/onchain/test_pump_events_live_capture.py tests/tools/onchain/test_price_gate.py",
+      "exit_code": 0,
+      "output_tail": "45 passed in 0.27s"
+    },
+    {
+      "cmd": "sed: make rpc_curve_price_allowed ignore EVENT_DECODE_REVIEWED_BY (temporary), pytest tests/tools/onchain/test_price_gate.py, then restore",
+      "exit_code": 1,
+      "output_tail": "3 failed, 25 passed in 0.27s"
+    },
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -o addopts='' -q tests/tools/onchain",
+      "exit_code": 0,
+      "output_tail": "150 passed in 0.45s"
+    },
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -o addopts='' -q tests/tools/onchain tests/execution tests/datafeed",
+      "exit_code": 0,
+      "output_tail": "519 passed in 3.67s"
+    },
+    {
+      "cmd": ".venv/bin/python -m ruff check . && .venv/bin/python -m ruff format --check . && .venv/bin/python -m mypy src/",
+      "exit_code": 0,
+      "output_tail": "All checks passed; Success: no issues found in 369 source files"
+    },
+    {
+      "cmd": "python -P ci/gates/check_ownership.py --bot bot-05-rug --base origin/bot-02-risk/creator-screen",
+      "exit_code": 0,
+      "output_tail": "G-1 PASS \u2014 bot-05-rug: 5 file(s) within owned paths"
+    },
+    {
+      "cmd": "python -P ci/gates/check_secrets.py --base origin/bot-02-risk/creator-screen",
+      "exit_code": 0,
+      "output_tail": "G-3 PASS \u2014 5 file(s) scanned, no secrets detected"
+    }
+  ],
+  "claims": [
+    {
+      "claim": "Decoded pump trade reserves equal the bonding-curve account that trade wrote, for standard and mayhem curves.",
+      "evidence_command_index": 0
+    },
+    {
+      "claim": "Seven captured samples pin the decode to real account bytes, and a curve quoted in another token decodes to zero SOL reserves.",
+      "evidence_command_index": 1
+    },
+    {
+      "claim": "Live prices stay refused while EVENT_DECODE_REVIEWED_BY is unset; a named reviewer admits only LIVE_RPC under the rpc label.",
+      "evidence_command_index": 1
+    },
+    {
+      "claim": "The price-gate tests fail when the reviewer check is removed.",
+      "evidence_command_index": 2,
+      "expects_failure": true
+    }
+  ],
+  "deviations": [
+    "The probe script is not in this branch: scripts/ belongs to bot-00-chief. The fixture records its output.",
+    "The four reserve fields are verified; the 132 bytes appended to every trade event after mayhem_mode are not read."
+  ],
+  "unverified": [
+    "The 206-byte curve account layout (creator, mayhem flag, quote mint) is not decoded: market.price and lp_status refuse every current curve account.",
+    "The capture covers 2026-12-02 only; a later pump program upgrade can change the event layout. Re-run the probe before relying on an old review.",
+    "tests/desk/test_hermes_installer_enabled.py fails on this machine (system python3 lacks pyyaml); it does not touch the changed files.",
+    "CI on the fork was not observed for this branch at receipt time."
+  ],
+  "rollback_plan": "Before merge: close the pull request. After merge: revert the merge commit on main through a new pull request (git revert -m 1 <merge-sha>). With EVENT_DECODE_REVIEWED_BY unset nothing admits a live price, so the change is inert until the owner signs. Data implications: none written by this change; paper fills recorded after a review stay in var/ledger.sqlite as paper-only rows and need no migration. Expected recovery time: about 10 minutes."
+}
