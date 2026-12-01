@@ -3,7 +3,7 @@
   "bot": "bot-02-risk",
   "branch": "bot-02-risk/live-desk",
   "phase": "v5-forensics",
-  "plan": "HANDOFF open item 1, second unit: a live-data paper loop that screens every new launch's dev before any BUY. Stacked on bot-02-risk/creator-screen (PR #7).",
+  "plan": "HANDOFF open item 1, second unit: a live-data paper loop that screens every new launch's dev before any BUY. Stacked on bot-04-sniper/live-entry-binding, which stacks on bot-05-rug/event-decoder-review and bot-02-risk/creator-screen (PR #7).",
   "purpose": "Seat receipt for the live-data paper desk behind `pumpgrok live serve --trade`: logs feed, launch book, rug-seat screening with dev-wallet forensics, sniper and exit seats through granted exec.place, every BUY still gated by the risk engine's creator screen.",
   "status": "awaiting owner review; approved_by is left for the owner.",
   "commits": [
@@ -45,6 +45,14 @@
         "src/pumpgrok/tools/__init__.py",
         "tests/datafeed/test_live_desk.py"
       ]
+    },
+    {
+      "sha": "ec8e7ac",
+      "task": "Drop curves quoted in another token; fill through the reviewed gate in tests",
+      "files": [
+        "src/pumpgrok/datafeed/live_desk.py",
+        "tests/datafeed/test_live_desk.py"
+      ]
     }
   ],
   "commands": [
@@ -81,22 +89,22 @@
     {
       "cmd": "python -P ci/gates/check_ownership.py --bot bot-02-risk --base origin/main",
       "exit_code": 0,
-      "output_tail": "G-1 PASS — bot-02-risk: 15 file(s) within owned paths"
+      "output_tail": "G-1 PASS \u2014 bot-02-risk: 15 file(s) within owned paths"
     },
     {
       "cmd": "python -P ci/gates/check_secrets.py --base origin/main",
       "exit_code": 0,
-      "output_tail": "G-3 PASS — 15 file(s) scanned, no secrets detected"
+      "output_tail": "G-3 PASS \u2014 15 file(s) scanned, no secrets detected"
     },
     {
       "cmd": "python -P ci/gates/check_contracts.py --base origin/main",
       "exit_code": 0,
-      "output_tail": "G-4 PASS — no contract surfaces touched"
+      "output_tail": "G-4 PASS \u2014 no contract surfaces touched"
     },
     {
       "cmd": "python -P ci/gates/check_desk_integrity.py --repo .",
       "exit_code": 0,
-      "output_tail": "G-7 PASS — desk integrity: 10 rosters, 0 packs, 21 prompt files checked"
+      "output_tail": "G-7 PASS \u2014 desk integrity: 10 rosters, 0 packs, 21 prompt files checked"
     },
     {
       "cmd": "./scripts/check.sh",
@@ -121,12 +129,27 @@
     {
       "cmd": "read-only probe: decoded TradeEvent reserves vs getAccountInfo of the curve from CreateEvent.bonding_curve, 25 samples",
       "exit_code": 0,
-      "output_tail": "checked 25 matched 1; account reserve product does not match the curve constant in sampled rows"
+      "output_tail": "checked 25 matched 1; account reserve product does not match the curve constant in sampled rows (superseded: this probe read accounts after later trades had landed; the race-checked probe in bot-05-rug/event-decoder-review matched 48 of 48 SOL curves)"
     },
     {
       "cmd": "read-only probe: PumpPortal subscribeTokenTrade without an API key",
       "exit_code": 0,
       "output_tail": "'subscribeTokenTrade' ... only available when connecting with an API key funded with at least 0.02 SOL."
+    },
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -o addopts='' -q tests/datafeed tests/execution tests/tools/onchain tests/risk tests/integrity",
+      "exit_code": 0,
+      "output_tail": "913 passed in 7.36s"
+    },
+    {
+      "cmd": "sed: disable the zero-SOL-reserve drop in LiveDesk._apply_trade (temporary), pytest tests/datafeed/test_live_desk.py, then restore",
+      "exit_code": 1,
+      "output_tail": "1 failed, 11 passed in 1.06s"
+    },
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -q (full suite, outside the Claude Code sandbox, with the stack below this branch)",
+      "exit_code": 1,
+      "output_tail": "only the 9 tests in tests/desk/test_hermes_installer_enabled.py fail (system python3 lacks pyyaml)"
     }
   ],
   "claims": [
@@ -163,10 +186,19 @@
     {
       "claim": "ruff, format and mypy --strict are clean; G-1, G-3, G-4 and G-7 pass.",
       "evidence_command_index": 5
+    },
+    {
+      "claim": "With a simulated decoder review the desk fills a BUY and exits it through the real price gate, and it drops a launch whose curve is quoted in another token.",
+      "evidence_command_index": 16
+    },
+    {
+      "claim": "The non-SOL test fails when the zero-SOL-reserve drop is removed.",
+      "evidence_command_index": 17,
+      "expects_failure": true
     }
   ],
   "deviations": [
-    "Paper BUYs on live data still end OrderRejected data_unavailable: rpc_curve_price_allowed admits verified replay prices only. Opening it is a bot-05-rug/bot-04-sniper change that needs the event decoder verified first (probe: 1 of 25 matched).",
+    "Paper BUYs on live data stay refused (data_unavailable) until the owner sets pump_events.EVENT_DECODE_REVIEWED_BY (bot-05-rug/event-decoder-review). The branch ships it unset.",
     "The feed uses Solana program logs, not PumpPortal trades: PumpPortal trade subscriptions need a funded API key."
   ],
   "unverified": [
