@@ -4,6 +4,12 @@ Token-first layout: an 8-byte discriminator, five token-first little-endian u64 
 one-byte completion flag (0/1). The 49-byte token-first layout was approved by human review
 (LAYOUT_REVIEWED_BY).
 The 166-byte extended layout has no reviewed source and is refused (fail closed).
+
+Current mainnet curve accounts are 206 bytes: the same 49-byte head, then the creator
+(32 bytes), the mayhem flag, one more byte, and the quote mint at bytes 83..115. A SOL
+curve carries an all-zero quote mint. The head was checked against mainnet trade
+events (``tests/tools/onchain/test_pump_events_live_capture.py``). A 206-byte account
+quoted in any other token is refused: its reserve fields are in that token's units.
 Shared by ``market.price`` and ``onchain.lp_status``.
 
 RPC only: this module performs no HTTP reads outside the injected RPC
@@ -33,6 +39,10 @@ CURVE_ACCOUNT_SIZE = _CURVE_STRUCT.size
 #: completion flag, creator, amm_pool, reserved trailer.
 _CURVE_STRUCT_166 = struct.Struct("<8s32sQQQQQB32s32s21s")
 CURVE_ACCOUNT_SIZE_166 = _CURVE_STRUCT_166.size
+
+#: Current mainnet account size; bytes 83..115 hold the quote mint (all zero for SOL).
+CURVE_ACCOUNT_SIZE_206: Final[int] = 206
+_QUOTE_MINT = slice(83, 115)
 
 #: Verified bonding-curve discriminator accepted by :func:`decode_curve_account`
 #: (the real pump program value); the ASSUMED fixture marker is no longer accepted.
@@ -71,17 +81,21 @@ class CurveState(BaseModel):
 
 
 def decode_curve_account(data: bytes) -> CurveState:
-    """Decode raw account bytes with the VERIFIED 49-byte token-first layout.
+    """Decode raw account bytes with the VERIFIED 49-byte token-first head.
 
+    A 206-byte account is decoded from the same head when its quote mint is SOL.
     Raises :class:`CurveDecodeError` for the 166-byte extended layout (ASSUMED,
-    refused fail closed), an unsupported size, a discriminator, or a completion
-    flag; callers map it to ``DataStale``.
+    refused fail closed), a 206-byte curve quoted in another token, an unsupported
+    size, a discriminator, or a completion flag; callers map it to ``DataStale``.
     """
     if len(data) == _EXTENDED_CURVE_ACCOUNT_SIZE:
         raise CurveDecodeError(
             f"{_EXTENDED_CURVE_ACCOUNT_SIZE}-byte extended curve layout is ASSUMED; refused"
         )
-    if len(data) != CURVE_ACCOUNT_SIZE:
+    if len(data) == CURVE_ACCOUNT_SIZE_206:
+        if any(data[_QUOTE_MINT]):
+            raise CurveDecodeError("curve is quoted in a token other than SOL; refused")
+    elif len(data) != CURVE_ACCOUNT_SIZE:
         raise CurveDecodeError(f"unsupported curve account size {len(data)}")
     discriminator, vtok, vsol, rtok, rsol, supply, complete = _CURVE_STRUCT.unpack_from(data)
     if discriminator != _BONDING_CURVE_DISCRIMINATOR:
@@ -132,9 +146,23 @@ def encode_curve_fixture(
     complete: bool,
     size: int = CURVE_ACCOUNT_SIZE,
     token_mint: bytes = b"",
+    quote_mint: bytes = b"",
 ) -> bytes:
-    """Build token-first [ASSUMED]-layout bytes for tests. Never in production."""
+    """Build token-first curve account bytes for tests. Never in production."""
     flag = 1 if complete else 0
+    if size == CURVE_ACCOUNT_SIZE_206:
+        head = _CURVE_STRUCT.pack(
+            _REAL_DISCRIMINATOR,
+            virtual_token_reserves_units,
+            virtual_sol_reserves_lamports,
+            real_token_reserves_units,
+            real_sol_reserves_lamports,
+            total_supply_units,
+            flag,
+        )
+        body = bytearray(head.ljust(CURVE_ACCOUNT_SIZE_206, b"\x00"))
+        body[_QUOTE_MINT] = bytes(quote_mint).ljust(32, b"\x00")[:32]
+        return bytes(body)
     if size == CURVE_ACCOUNT_SIZE_166:
         return _CURVE_STRUCT_166.pack(
             _REAL_DISCRIMINATOR,
