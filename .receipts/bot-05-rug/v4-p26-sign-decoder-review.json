@@ -43,6 +43,11 @@
       "cmd": ".venv/bin/python -m ruff check . && .venv/bin/python -m mypy src/",
       "exit_code": 0,
       "output_tail": "All checks passed; Success: no issues found in 372 source files"
+    },
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -o addopts='' -q tests/tools/onchain tests/datafeed tests/execution",
+      "exit_code": 0,
+      "output_tail": "544 passed in 4.53s"
     }
   ],
   "claims": [
@@ -56,8 +61,8 @@
       "expects_failure": true
     },
     {
-      "claim": "The rest of the suite is unchanged: tests run unreviewed by default.",
-      "evidence_command_index": 2
+      "claim": "The onchain, datafeed and execution suites pass with the reviewer shipped: tests run unreviewed by default and opt into review.",
+      "evidence_command_index": 5
     },
     {
       "claim": "Live trading stays refused: run --mode live exits 3.",
