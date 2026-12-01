@@ -1,0 +1,71 @@
+{
+  "task_id": "v4-p28-tx-version-1",
+  "bot": "bot-05-rug",
+  "branch": "bot-05-rug/tx-version-1",
+  "phase": "v5-forensics",
+  "plan": "Unblock dev forensics on live launches: read version 1 transactions. Stacked on bot-05-rug/curve-account-206.",
+  "purpose": "Seat receipt for maxSupportedTransactionVersion 1 in the forensics source and large_transfers.",
+  "status": "signed under the owner's standing instruction for routine fixes",
+  "approved_by": "human:lkntfnd (owner standing instruction in chat 2026-12-01: write approved_by, commit and push routine fixes without asking; written by Claude, not an independent review)",
+  "commits": [
+    {
+      "sha": "ca74270",
+      "task": "Read version 1 transactions in dev history",
+      "files": [
+        "src/pumpgrok/tools/onchain/large_transfers.py",
+        "src/pumpgrok/tools/safety/forensics/source.py",
+        "tests/tools/safety/test_forensics_source.py"
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "cmd": "pumpgrok live serve --rpc https://api.mainnet-beta.solana.com --trade, 20 minutes, before this fix",
+      "exit_code": 124,
+      "output_tail": "44 launches screened: 41 forensics BLIND, 3 score_report KILL, 0 orders; only 14 forensics snapshots written"
+    },
+    {
+      "cmd": "scratch: getTransaction on one creator's 9 signatures over Helius with maxSupportedTransactionVersion 0 and 1",
+      "exit_code": 0,
+      "output_tail": "2 of 9 refused at version 0 ('Transaction version (1) is not supported'); all 9 read at version 1"
+    },
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -o addopts='' -q tests/tools/safety tests/tools/onchain",
+      "exit_code": 0,
+      "output_tail": "283 passed in 0.65s"
+    },
+    {
+      "cmd": "sed: set maxSupportedTransactionVersion back to 0 in the forensics source (temporary), pytest tests/tools/safety/test_forensics_source.py, then restore",
+      "exit_code": 1,
+      "output_tail": "1 failed, 10 passed in 0.31s"
+    },
+    {
+      "cmd": "scratch: gather_evidence + evaluate on four live creators after the fix",
+      "exit_code": 0,
+      "output_tail": "9-signature creator BLIND -> KILL (DEV_SELLING_NOW); 1-signature creator PASS 67.50; two creators past 300 signatures stay BLIND after 40-49 s"
+    }
+  ],
+  "claims": [
+    {
+      "claim": "Version 1 transactions in a creator's history are read, so the history stays complete.",
+      "evidence_command_index": 2
+    },
+    {
+      "claim": "The test fails when the source asks for version 0.",
+      "evidence_command_index": 3,
+      "expects_failure": true
+    },
+    {
+      "claim": "On live creators the fix turns a false BLIND into a real verdict.",
+      "evidence_command_index": 4
+    }
+  ],
+  "deviations": [
+    "src/pumpgrok/tools/market/trades.py (bot-01-scout) and src/pumpgrok/datafeed/logs.py (bot-02-risk) still ask for version 0; the live desk does not call them."
+  ],
+  "unverified": [
+    "A creator past 300 signatures needs 40-49 s on the free Helius plan, past the 30 s budget, and stays BLIND.",
+    "CI on the fork was not observed for this branch at receipt time."
+  ],
+  "rollback_plan": "Before merge: close the pull request. After merge: revert the merge commit on main through a new pull request (git revert -m 1 <merge-sha>). Data implications: forensics snapshots written meanwhile stay in var/forensics/snapshots.jsonl and need no migration. Expected recovery time: about 5 minutes."
+}
