@@ -613,3 +613,65 @@ def test_a_reseeded_position_knows_its_curve_account(
     finally:
         asyncio.run(again.close())
         again.root.store.close()
+
+
+def test_a_ready_launch_whose_verdict_expired_is_screened_again_then_bought(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _admit_live_prices(monkeypatch)
+    desk, screener, clock = _desk(tmp_path, monkeypatch)
+    try:
+        _launch_and_buyers(desk, clock)
+        asyncio.run(_seat(desk, "bot-05-rug"))
+        asyncio.run(desk.drain_screening())
+        assert screener is not None and len(screener.screened) == 1
+
+        clock.advance_to(START + 130 + 121)  # the verdict is now past its 120 s life
+        desk.apply_frame(
+            _frame(
+                _trade(BUYERS[0], is_buy=True, vsol=37_000_000_000, vtok=890 * 10**12),
+                sig="late",
+            )
+        )
+        assert asyncio.run(_seat(desk, "bot-04-sniper")) == {
+            "orders": 1,
+            "results": {MINT: "rescreening"},
+        }
+        asyncio.run(desk.drain_screening())
+        assert len(screener.screened) == 2
+
+        assert asyncio.run(_seat(desk, "bot-04-sniper")) == {
+            "orders": 1,
+            "results": {MINT: "filled"},
+        }
+        assert _rows(desk, "OrderRejected") == []
+    finally:
+        asyncio.run(desk.close())
+        desk.root.store.close()
+
+
+def test_a_launch_is_dropped_after_its_last_allowed_screen_expires(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk, screener, clock = _desk(tmp_path, monkeypatch)
+    try:
+        _launch_and_buyers(desk, clock)
+        asyncio.run(_seat(desk, "bot-05-rug"))
+        asyncio.run(desk.drain_screening())
+        now = START + 130
+        outcomes = []
+        for _ in range(3):
+            now += 121
+            clock.advance_to(now)
+            outcomes.append(asyncio.run(_seat(desk, "bot-04-sniper")))
+            asyncio.run(desk.drain_screening())
+        assert [o["results"][MINT] for o in outcomes if o] == [
+            "rescreening",
+            "rescreening",
+            "dropped:screen_expired",
+        ]
+        assert screener is not None and len(screener.screened) == 3
+        assert len(desk.book) == 0
+    finally:
+        asyncio.run(desk.close())
+        desk.root.store.close()

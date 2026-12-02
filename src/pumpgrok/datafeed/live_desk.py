@@ -99,6 +99,10 @@ class DeskConfig:
 
 #: Sniper outcome for a ready launch with no fresh price yet; it stays ready.
 WAITING_FOR_PRICE: Final[str] = "waiting:no_fresh_price"
+#: Sniper outcome for an expired verdict while every screening slot is busy.
+WAITING_FOR_SCREEN: Final[str] = "waiting:screen_slot"
+#: Screens per launch, the first included; each costs a forensics pass on Helius.
+MAX_SCREENS: Final[int] = 3
 
 
 #: A held mint's curve account is read at most this often while its price is fenced.
@@ -479,11 +483,33 @@ class LiveDesk:
             if launch.complete or not self._admitted(launch, now):
                 continue
             self.book.advance(launch.mint, Stage.SCREENING)
-            task = asyncio.ensure_future(self._screen_one(launch))
-            self._screening.add(task)
-            task.add_done_callback(self._screening.discard)
+            self._start_screen(launch)
             started += 1
         return {"expired": len(expired), "screening": len(self._screening), "started": started}
+
+    def _start_screen(self, launch: Launch) -> None:
+        launch.screens += 1
+        task = asyncio.ensure_future(self._screen_one(launch))
+        self._screening.add(task)
+        task.add_done_callback(self._screening.discard)
+
+    def _rescreen_if_expired(self, launch: Launch) -> str | None:
+        """Re-screen a ready launch whose forensics verdict expired while it waited.
+
+        Returns the sniper outcome when the launch cannot be bought now, None when its
+        verdict is still fresh. The forensics cache lives as long as the verdict, so an
+        expired verdict always reruns the dev check rather than restamping an old one.
+        """
+        if self._screen.refusal(launch.mint, self.clock.now()) is None:
+            return None
+        if launch.screens >= MAX_SCREENS:
+            self.book.drop(launch.mint)
+            return "dropped:screen_expired"
+        if len(self._screening) >= self.config.screen_concurrency:
+            return WAITING_FOR_SCREEN
+        self.book.rescreen(launch.mint)
+        self._start_screen(launch)
+        return "rescreening"
 
     def _admitted(self, launch: Launch, now: float) -> bool:
         verdict = decide_token(tick_to_candidate(launch.row(now)), self.filter_cfg, now)
@@ -511,9 +537,9 @@ class LiveDesk:
             return {"orders": 0, "observe_only": ctx.observe_only}
         results: dict[str, str] = {}
         for launch in self.book.at(Stage.READY):
-            outcome = await self._buy_one(launch.mint)
+            outcome = self._rescreen_if_expired(launch) or await self._buy_one(launch.mint)
             results[launch.mint] = outcome
-            if outcome != WAITING_FOR_PRICE:
+            if outcome not in (WAITING_FOR_PRICE, WAITING_FOR_SCREEN):
                 log.info("buy %s: %s", launch.mint[:8], outcome)
         return {"orders": len(results), "results": results}
 

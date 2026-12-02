@@ -48,6 +48,7 @@ class Launch:
     complete: bool = False
     buyers: set[str] = field(default_factory=set)
     stage: Stage = Stage.WATCHING
+    screens: int = 0
 
     def row(self, now: float) -> dict[str, object]:
         """The replay tick row ``tick_to_candidate`` judges, as of ``now``.
@@ -145,6 +146,14 @@ class LaunchBook:
         if launch is None or _NEXT.get(launch.stage) is not stage:
             return False
         launch.stage = stage
+        return True
+
+    def rescreen(self, mint: str) -> bool:
+        """Send a ready launch back to screening, its forensics verdict having expired."""
+        launch = self._launches.get(mint)
+        if launch is None or launch.stage is not Stage.READY:
+            return False
+        launch.stage = Stage.SCREENING
         return True
 
     def drop(self, mint: str) -> Launch | None:
