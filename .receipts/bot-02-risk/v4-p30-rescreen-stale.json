@@ -1,0 +1,60 @@
+{
+  "task_id": "v4-p30-rescreen-stale",
+  "bot": "bot-02-risk",
+  "branch": "bot-02-risk/rescreen-stale",
+  "phase": "v5-forensics",
+  "plan": "Stop losing forensics-PASS launches to an expired verdict while they wait for a price. Stacked on bot-02-risk/exit-curve-refresh.",
+  "purpose": "Seat receipt for re-screening ready launches whose forensics verdict expired.",
+  "status": "signed under the owner's instruction",
+  "approved_by": "human:lkntfnd (owner instruction in chat 2026-12-03: \"Fix the wait\", plus the standing instruction to write approved_by, commit and push routine fixes; written by Claude, not an independent review)",
+  "commits": [
+    {
+      "sha": "c8d1c13",
+      "task": "Re-screen a ready launch whose forensics verdict expired",
+      "files": [
+        "src/pumpgrok/datafeed/launches.py",
+        "src/pumpgrok/datafeed/live_desk.py",
+        "tests/datafeed/test_live_desk.py"
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "cmd": "pumpgrok live serve --rpc https://api.mainnet-beta.solana.com --trade, 30 minutes, before this fix",
+      "exit_code": 124,
+      "output_tail": "1 forensics PASS (23:25:07) bought at 23:29:03 -> OrderRejected reason=creator_screen (verdict 236 s old, life 120 s); 51 socket reconnects"
+    },
+    {
+      "cmd": "PYTHONPATH=src .venv/bin/python -m pytest -o addopts='' -q tests/datafeed tests/execution tests/tools tests/risk",
+      "exit_code": 0,
+      "output_tail": "1255 passed in 14.49s"
+    },
+    {
+      "cmd": "sed: make the verdict check always report fresh (temporary), pytest tests/datafeed/test_live_desk.py, then restore",
+      "exit_code": 1,
+      "output_tail": "2 failed, 16 passed in 1.54s"
+    },
+    {
+      "cmd": ".venv/bin/python -m ruff check . && .venv/bin/python -m mypy src/",
+      "exit_code": 0,
+      "output_tail": "All checks passed; Success: no issues found in 373 source files"
+    }
+  ],
+  "claims": [
+    {
+      "claim": "A ready launch whose verdict expired is screened again and then bought without an OrderRejected row; after three screens it is dropped.",
+      "evidence_command_index": 1
+    },
+    {
+      "claim": "The re-screen tests fail without the verdict check.",
+      "evidence_command_index": 2,
+      "expects_failure": true
+    }
+  ],
+  "deviations": [],
+  "unverified": [
+    "A live session with this fix is running at receipt time.",
+    "CI on the fork was not observed for this branch at receipt time."
+  ],
+  "rollback_plan": "Before merge: close the pull request. After merge: revert the merge commit on main through a new pull request (git revert -m 1 <merge-sha>). Data implications: none beyond paper ledger rows and forensics snapshots, which need no migration. Expected recovery time: about 5 minutes."
+}
